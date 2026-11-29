@@ -79,6 +79,7 @@ export function designSound(plan) {
     cpu = plan.diagram === 'cpu-instruction';
   if (plan.visualTreatment === 'model-training') {
     if (plan.trainingSoundtrack === 'speech-only') return { mode, score: false, cues: [] };
+    if (soundtrackFor(plan)?.syncedToPicture) return { mode, score, cues: [] };
     if ((soundtrackFor(plan)?.asset && score) || plan.trainingSoundtrack === 'off') {
       const gestures = { launch: ['air', 0.1, 0.075, 320], miss: ['roller', 0.09, 0.11, 115],
         bias: ['soft-tap', 0.06, 0.085, 265], catch: ['latch', 0.12, 0.15, 210] };
@@ -260,6 +261,7 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
 /** Render the original score; the optional side signal carries stereo width around the mono center. */
 export function renderMusicBed(plan, sampleRate, start, frames, side) {
   if (plan.visualTreatment === 'model-training') {
+    if (soundtrackFor(plan)?.syncedToPicture) return null;
     return selectSound(plan).score ? renderTrainingScore(plan, sampleRate, start, frames, side) : null;
   }
   if (plan.visualTreatment === 'gpu-cooling') {
