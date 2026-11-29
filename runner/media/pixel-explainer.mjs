@@ -112,7 +112,20 @@ function disk(c, x, y, r, color) {
 }
 const mappedDrawing = new WeakMap();
 function annotation(c, value, x, y, color = theme.paper) {
-  if (mappedDrawing.get(c)?.showLabels !== false) text(c, value, x, y, color);
+  const drawing = mappedDrawing.get(c);
+  if (drawing?.showLabels === false) return;
+  if (drawing?.viewport) {
+    const { left, top, w, h } = drawing.viewport;
+    const length = String(value).length * 4 - 1;
+    const visibleX = clamp(x, Math.ceil(left + 3), Math.floor(left + w - length - 3));
+    const visibleY = clamp(y, Math.ceil(top + 3), Math.floor(top + h - 8));
+    if (visibleX !== x || visibleY !== y) {
+      rect(c, visibleX - 2, visibleY - 2, length + 4, 9, drawing.background);
+      x = visibleX;
+      y = visibleY;
+    }
+  }
+  text(c, value, x, y, color);
 }
 function text(c, value, x, y, color = theme.paper) {
   let xx = Math.round(x);
