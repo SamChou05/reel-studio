@@ -55,6 +55,35 @@ test('fresh exports are stereo 128k AAC, use faststart without edits, and pass t
   assert.ok(inspectInstagramMp4(corrected).compatible);
   assert.equal(await packetHash(packed, 'v'), await packetHash(wrapped, 'v'));
   assert.equal(await packetHash(packed, 'a'), await packetHash(wrapped, 'a'));
+
+  // A silent clip has a tiny measured bitrate at every encoder setting. Check the declared
+  // target so an old 96k file upgrades once and a newly prepared silent track passes through.
+  const quiet = join(dir, 'quiet96.mp4');
+  await run([
+    '-i',
+    file,
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=48000:cl=stereo',
+    '-t',
+    '3.25',
+    '-map',
+    '0:v',
+    '-map',
+    '1:a',
+    '-c:v',
+    'copy',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '96k',
+    quiet
+  ]);
+  assert.equal(inspectInstagramMp4(await readFile(quiet)).audioCompatible, false);
+  const silent = await prepareInstagramVideo(await readFile(quiet), dir);
+  assert.ok(inspectInstagramMp4(silent).audioCompatible);
+  assert.equal(await prepareInstagramVideo(silent, dir), silent);
 });
 
 test('the publishing job prepares a legacy draft without re-encoding or dropping any picture frame', async (t) => {

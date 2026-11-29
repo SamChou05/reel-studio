@@ -79,6 +79,7 @@ function audioDescription(bytes, entry) {
     aac: bits >>> 11 === 2,
     channels: (bits >>> 3) & 15,
     rate: rates[(bits >>> 7) & 15],
+    peakBitrate: bytes.readUInt32BE(config.start + 5),
     bitrate: bytes.readUInt32BE(config.start + 9)
   };
 }
@@ -125,14 +126,16 @@ export function inspectInstagramMp4(bytes) {
   )
     throw invalid();
   // AAC's 128 kb/s encoder target is an average; its reported bitrate varies slightly with content.
+  const declaredRate = audio ? Math.max(audio.peakBitrate || 0, audio.bitrate || 0) : 0;
   const audioCompatible =
     !!audio?.aac &&
     [1, 2].includes(audio.channels) &&
     audio.rate > 0 &&
     audio.rate <= 48000 &&
     audio.bitrate > 0 &&
+    declaredRate >= 128000 * 0.97 &&
     // A short AAC sequence can use a per-channel bit reservoir, which evens out over longer files.
-    audio.bitrate <= 128000 * 1.02 + (6144 * audio.channels) / audio.seconds;
+    declaredRate <= 128000 * 1.02 + (6144 * audio.channels) / audio.seconds;
   return {
     duration: video.seconds,
     audioDuration: audio?.seconds,
@@ -191,6 +194,9 @@ export async function finalizeInstagramMp4(picture, audio, output) {
       '1:a:0',
       '-c',
       'copy',
+      // Preserve the 128k target in the AAC descriptor even for low-complexity or silent tracks.
+      '-b:a',
+      '128k',
       '-use_editlist',
       '0',
       '-movflags',
