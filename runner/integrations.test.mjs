@@ -328,3 +328,126 @@ test('owner ticket, callback cookie, permissions and explicit selection guard pr
   assert.doesNotMatch(await readFile(saved, 'utf8'), /unchosen|long-user|short-access/);
   assert.equal(calls.length, 4);
 });
+
+test('Linq polling filters both identities, follows all cursors, resumes after sleep, and retries unacknowledged intake', async (t) => {
+  const { createLinqPoller } = await import('./linq-poll.mjs');
+  const stateDir = await mkdtemp(join(tmpdir(), 'reel-poll-test-'));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  const line = '+15550000001',
+    sender = '+15550000002',
+    start = Date.parse('2026-09-02T12:00:00Z');
+  const env = { LINQ_LINE: line, LINQ_ALLOWED_SENDERS: sender, LINQ_START_AT: new Date(start).toISOString() };
+  let clock = start + 10000,
+    failed = false,
+    offline = false;
+  const persisted = [],
+    reads = [];
+  const chat = {
+    id: 'chat1',
+    is_group: false,
+    handles: [
+      { handle: line, is_me: true },
+      { handle: sender, is_me: false },
+    ],
+  };
+  function msg(id, when, fields = {}) {
+    return {
+      id,
+      chat_id: 'chat1',
+      created_at: new Date(when).toISOString(),
+      is_from_me: false,
+      from_handle: { handle: sender, is_me: false },
+      parts: [{ type: 'text', value: 'Reference ' + id }],
+      ...fields,
+    };
+  }
+  let records = [
+    msg('older', start - 1),
+    msg('third', start + 6000),
+    msg('first', start + 100),
+    msg('echo', start + 1, { is_from_me: true }),
+    msg('wrong', start + 2, { from_handle: { handle: '+15550000999' } }),
+    msg('second', start + 500),
+  ];
+  const linq = {
+    async listChats(from, to, c) {
+      assert.equal(from, line);
+      assert.equal(to, sender);
+      if (offline) throw new Error('temporarily unavailable');
+      return c
+        ? { chats: [chat], next_cursor: null }
+        : {
+            chats: [
+              { ...chat, id: 'group', is_group: true },
+              {
+                ...chat,
+                id: 'wrong-line',
+                handles: [{ handle: '+15551111111', is_me: true }, { handle: sender }],
+              },
+            ],
+            next_cursor: 'page2',
+          };
+    },
+    async listMessages(id, c) {
+      reads.push([id, c]);
+      assert.equal(id, 'chat1');
+      return c
+        ? { messages: records.slice(2), next_cursor: null }
+        : { messages: records.slice(0, 2), next_cursor: 'more' };
+    },
+  };
+  const studio = {
+    async inbound(form) {
+      const id = form.get('eventId');
+      if (failed && id === 'linq:night') throw new Error('retry');
+      persisted.push(id);
+      assert.equal(form.get('chatId'), 'chat1');
+    },
+  };
+  const create = () => createLinqPoller({ env, stateDir, studio, linq, now: () => clock });
+  let poller = await create();
+  assert.equal(poller.healthy, false);
+  await poller.pollOnce();
+  assert.equal(poller.healthy, true);
+  assert.deepEqual(persisted, ['linq:first', 'linq:second', 'linq:third']);
+  await poller.pollOnce();
+  assert.equal(persisted.length, 3);
+  assert.equal(reads.length, 4);
+  records.push(msg('late-arrival', start + 2000));
+  clock += 10000;
+  await poller.pollOnce();
+  assert.equal(persisted.at(-1), 'linq:late-arrival');
+  const lastAwake = clock;
+  clock += 10 * 60 * 60 * 1000;
+  records.push(msg('night', lastAwake + 600000), msg('morning', clock - 5000));
+  poller = await create();
+  offline = true;
+  await assert.rejects(poller.pollOnce());
+  assert.equal(poller.healthy, false);
+  offline = false;
+  failed = true;
+  await assert.rejects(poller.pollOnce());
+  failed = false;
+  await poller.pollOnce();
+  assert.deepEqual(persisted.slice(-2), ['linq:night', 'linq:morning']);
+  const restarted = await create();
+  await restarted.pollOnce();
+  assert.equal(persisted.length, 6);
+});
+
+test('Linq polling adapter encodes line, sender and opaque cursors on the authorized endpoints', async () => {
+  const calls = [];
+  const linq = createLinq('fake', async (url, init) => {
+    calls.push([new URL(url), init.headers.Authorization]);
+    return Response.json({ messages: [], next_cursor: null });
+  });
+  await linq.listChats('+15550000001', 'user@icloud.com', 'opaque+/==');
+  await linq.listMessages('chat-id', 'cursor+==');
+  assert.equal(calls[0][0].pathname, '/api/partner/v3/chats');
+  assert.equal(calls[0][0].searchParams.get('from'), '+15550000001');
+  assert.equal(calls[0][0].searchParams.get('to'), 'user@icloud.com');
+  assert.equal(calls[0][0].searchParams.get('cursor'), 'opaque+/==');
+  assert.equal(calls[1][0].pathname, '/api/partner/v3/chats/chat-id/messages');
+  assert.equal(calls[1][0].searchParams.get('cursor'), 'cursor+==');
+  assert.equal(calls[1][1], 'Bearer fake');
+});

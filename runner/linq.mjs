@@ -50,14 +50,12 @@ export function parseInbound(event, senders, line) {
     return null;
   const chatId = current ? d.chat.id : d.chat_id;
   if (!safeId(message?.id) || !safeId(chatId) || !Array.isArray(message.parts)) return null;
-  const parts = message.parts.filter(p => p && typeof p === 'object');
-  const texts = parts
-    .filter((p) => p.type === 'text' && typeof p.value === 'string')
-    .map((p) => p.value);
+  const parts = message.parts.filter((p) => p && typeof p === 'object');
+  const texts = parts.filter((p) => p.type === 'text' && typeof p.value === 'string').map((p) => p.value);
   const text = texts.join('\n').trim();
   if (/^(STOP|UNSUBSCRIBE|OPTOUT|OPT OUT|CANCEL|END|QUIT)$/i.test(text)) return null;
   const candidates = [
-    ...parts.filter((p) => p.type === 'link' && typeof p.value==='string').map((p) => p.value),
+    ...parts.filter((p) => p.type === 'link' && typeof p.value === 'string').map((p) => p.value),
     ...(text.match(/https?:\/\/[^\s<>]+/gi) || []),
   ];
   let url = '';
@@ -75,8 +73,13 @@ export function parseInbound(event, senders, line) {
       }
     } catch {}
   }
-  const attachment = parts.find(p=>p.type==='media' && safeId(p.id) && (allowedMedia.has(p.mime_type) || !p.mime_type || p.mime_type==='application/octet-stream'));
-  const attachmentIssue = !attachment && !url && parts.some(p=>p.type==='media') ? 'unsupported' : '';
+  const attachment = parts.find(
+    (p) =>
+      p.type === 'media' &&
+      safeId(p.id) &&
+      (allowedMedia.has(p.mime_type) || !p.mime_type || p.mime_type === 'application/octet-stream'),
+  );
+  const attachmentIssue = !attachment && !url && parts.some((p) => p.type === 'media') ? 'unsupported' : '';
   const note = (
     url
       ? text.replace(
@@ -106,14 +109,16 @@ export function createLinq(key, request = fetch) {
     return res.json();
   }
   return {
-    async listChats(from,to,cursor){
-      const q=new URLSearchParams({from,to,limit:'100'});if(cursor)q.set('cursor',cursor);
-      return api('/chats?'+q);
+    async listChats(from, to, cursor) {
+      const q = new URLSearchParams({ from, to, limit: '100' });
+      if (cursor) q.set('cursor', cursor);
+      return api('/chats?' + q);
     },
-    async listMessages(chatId,cursor){
-      if(!safeId(chatId))throw new Error('Invalid chat identifier.');
-      const q=new URLSearchParams({limit:'100'});if(cursor)q.set('cursor',cursor);
-      return api('/chats/'+encodeURIComponent(chatId)+'/messages?'+q);
+    async listMessages(chatId, cursor) {
+      if (!safeId(chatId)) throw new Error('Invalid chat identifier.');
+      const q = new URLSearchParams({ limit: '100' });
+      if (cursor) q.set('cursor', cursor);
+      return api('/chats/' + encodeURIComponent(chatId) + '/messages?' + q);
     },
     async download(attachment) {
       if (attachment.size_bytes > 25 * MIB)
@@ -128,7 +133,8 @@ export function createLinq(key, request = fetch) {
           throw new Error('Unsupported Linq attachment location.');
         const res = await request(u, { redirect: 'error', signal: AbortSignal.timeout(60000) });
         if ([401, 403].includes(res.status) && !attempt) continue;
-        if (!res.ok) throw Object.assign(new Error('Could not retrieve the Linq attachment.'),{status:res.status});
+        if (!res.ok)
+          throw Object.assign(new Error('Could not retrieve the Linq attachment.'), { status: res.status });
         return readLimited(res.body, 25 * MIB);
       }
       throw new Error('Attachment expired.');
@@ -165,16 +171,20 @@ export function createLinq(key, request = fetch) {
   };
 }
 
-export async function persistInbound(msg,studio,linq) {
+export async function persistInbound(msg, studio, linq) {
   const form = new FormData();
   for (const [key, val] of Object.entries(msg)) if (key !== 'attachment') form.set(key, val || '');
   if (msg.attachment) {
-    try{
+    try {
       const file = await linq.download(msg.attachment);
-      form.set('file',new Blob([file],{type:msg.attachment.mime_type||'application/octet-stream'}),msg.attachment.filename||'reference.mp4');
-    }catch(e){
-      if(e.status===413)form.set('attachmentIssue','too_large');
-      else if([401,403,404,410].includes(e.status))form.set('attachmentIssue','expired');
+      form.set(
+        'file',
+        new Blob([file], { type: msg.attachment.mime_type || 'application/octet-stream' }),
+        msg.attachment.filename || 'reference.mp4',
+      );
+    } catch (e) {
+      if (e.status === 413) form.set('attachmentIssue', 'too_large');
+      else if ([401, 403, 404, 410].includes(e.status)) form.set('attachmentIssue', 'expired');
       else throw e;
     }
   }
@@ -218,7 +228,7 @@ export function listenForMessages({ env, studio, linq, onboarding }) {
         res.writeHead(204).end();
         return;
       }
-      await persistInbound(msg,studio,linq);
+      await persistInbound(msg, studio, linq);
       res.writeHead(204).end();
     } catch (error) {
       // 5xx requests are retried by Linq. App commits use the inbound resource id.

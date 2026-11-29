@@ -20,9 +20,11 @@ Set the following in a private environment file or your host's secret manager. K
 | `SITES_ACCESS_TOKEN` | The private Site's service access token when its platform requires service access. The runner sends it only to the studio origin. |
 | `REEL_RUNNER_STATE_DIR` | Durable, owner-only directory for OAuth connections and publication receipts. Defaults to `~/.local/state/reel-studio`. |
 | `LINQ_API_KEY` | Optional Linq Partner v3 key for the iMessage line. |
+| `LINQ_TRANSPORT` | `poll` for an outbound-only local Mac or `webhook` for a reachable webhook (default). |
+| `LINQ_START_AT` | ISO 8601 enrollment time for a new polling connection. The first launch defaults to its current time and persists enrollment. |
 | `LINQ_WEBHOOK_SECRET` | Standard Webhooks signing secret for the Linq subscription. |
 | `LINQ_ALLOWED_SENDERS` | Comma-separated phone numbers in international format (or exact iMessage emails) allowed to send references. |
-| `LINQ_LINE` | Optional expected Linq recipient number for this runner. |
+| `LINQ_LINE` | Expected Linq recipient number. Required for polling. |
 | `REEL_RUNNER_PUBLIC_URL` | Public HTTPS origin of the runner for Instagram sign-in, e.g. `https://runner.example.com`. |
 | `META_APP_ID`, `META_APP_SECRET` | Credentials for your own Meta business app, used server-side for Instagram sign-in. |
 | `META_LOGIN_CONFIG_ID` | User access token configuration ID from Facebook Login for Business. Without a configuration ID the dialog requests the four scopes explicitly. |
@@ -34,7 +36,11 @@ The worker starts without Linq or Instagram credentials for app intake, account 
 
 ## Text your agent
 
-Set up a Linq iMessage line and authorize your phone with Linq. On a shared line, text the agent first. For persistent cloud delivery, put HTTPS in front of the runner's listener and configure a v3 Linq subscription for `message.received`, pointed at `https://your-runner.example/webhooks/linq?version=2026-02-03`. Save the subscription signing secret in `LINQ_WEBHOOK_SECRET`. Expose the webhook path and, when using Instagram sign-in, `/connect/instagram` and its subpaths. The studio can remain private.
+Set up a Linq iMessage line and authorize your phone with Linq. On a shared line, text the agent first. On a Mac, set `LINQ_TRANSPORT=poll`, set `LINQ_LINE` to the agent's Linq number in international format (including +), `LINQ_ALLOWED_SENDERS` to the operator's number or iMessage email, and `LINQ_START_AT` to the current ISO 8601 timestamp. Start the runner. Every 15 seconds it uses authenticated outbound requests for matching direct chats and their messages. It records enrollment and a checkpoint on disk. After sleep or a restart it reads retained messages since the last checkpoint, with a two-minute overlap for delayed indexing. Provider message IDs prevent duplicate intake. The runner must be awake to generate and reply. Linq's retention policy limits how far back it can recover messages. Messaging appears online once an authenticated scan succeeds.
+
+[Linq chat listing and filters](https://docs.linqapp.com/channel/imessage/api/resources/chats/methods/list_chats/) · [Linq message pagination](https://docs.linqapp.com/channel/imessage/api/resources/chats/subresources/messages/methods/list/)
+
+For persistent cloud webhook delivery, set `LINQ_TRANSPORT=webhook`, put HTTPS in front of the runner's listener and configure a v3 Linq subscription for `message.received`, pointed at `https://your-runner.example/webhooks/linq?version=2026-02-03`. Save the subscription signing secret in `LINQ_WEBHOOK_SECRET`. Expose the webhook path and, when using Instagram sign-in, `/connect/instagram` and its subpaths. The studio can remain private.
 
 For a local trial the official Linq CLI provides a temporary signed relay:
 
@@ -78,7 +84,7 @@ The runner compares Meta's actual account ID and username with the selected app 
 ## Verify with fixtures
 
 ```sh
-node --test runner/integrations.test.mjs
+node --test runner/*.test.mjs
 ```
 
 Tests use simulated external responses and a local throwaway HTTP server. No provider credentials are required.

@@ -18,12 +18,12 @@ const journal = publishJournal(join(stateDir, 'publishing'));
 const onboarding = createInstagramOnboarding({ env, stateDir, studio: studio.origin });
 const linq = env.LINQ_API_KEY ? createLinq(env.LINQ_API_KEY) : null;
 if (!linq && env.LINQ_WEBHOOK_SECRET) throw new Error('Set LINQ_API_KEY when enabling the Linq webhook.');
-const transport=env.LINQ_TRANSPORT || 'webhook';
-if(!['webhook','poll'].includes(transport))throw new Error('Set LINQ_TRANSPORT to webhook or poll.');
-const webhook=transport==='webhook'?linq:null;
-const poller=linq && transport==='poll' ? await createLinqPoller({env,stateDir,studio,linq}) : null;
-const server=webhook || onboarding ? listenForMessages({env,studio,linq:webhook,onboarding}) : null;
-if(server)await once(server,'listening');
+const transport = env.LINQ_TRANSPORT || 'webhook';
+if (!['webhook', 'poll'].includes(transport)) throw new Error('Set LINQ_TRANSPORT to webhook or poll.');
+const webhook = transport === 'webhook' ? linq : null;
+const poller = linq && transport === 'poll' ? await createLinqPoller({ env, stateDir, studio, linq }) : null;
+const server = webhook || onboarding ? listenForMessages({ env, studio, linq: webhook, onboarding }) : null;
+if (server) await once(server, 'listening');
 poller?.start();
 console.log(
   'Reel worker started for ' +
@@ -58,7 +58,7 @@ while (!stopped) {
       appSecret: env.META_APP_SECRET,
     });
     const { job } = await studio.post('/api/worker/claim', {
-      messaging: Boolean(webhook && server?.listening || poller?.healthy),
+      messaging: Boolean((webhook && server?.listening) || poller?.healthy),
       publishingAccounts,
       instagramConnectUrl: onboarding?.connectUrl,
     });

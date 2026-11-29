@@ -196,6 +196,8 @@ async function main() {
     return;
   }
   if (['stop', 'start', 'restart'].includes(action)) {
+    if (action === 'stop' && !launch('disable', domain + '/' + label).ok)
+      throw new Error('launchd could not disable the worker at future logins.');
     if (action !== 'start') stop();
     if (action !== 'stop') await start();
     console.log(action === 'stop' ? 'Mac runner stopped.' : 'Mac runner started.');
