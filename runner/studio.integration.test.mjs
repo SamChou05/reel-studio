@@ -84,10 +84,27 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
   ).json();
   const reports = {
     messaging: true,
+    renderHost: 'mac',
+    messagingLine: '+15550012345',
     publishingAccounts: [{ platform: 'instagram', handle: 'orbit', externalId: '12345' }],
     instagramConnectUrl: 'https://runner.example/connect/instagram',
   };
   await studio.post('/api/worker/claim', reports);
+  let publicWorker = (await library()).worker;
+  assert.equal(publicWorker.messagingLine, '+15550012345');
+  assert.equal(publicWorker.renderHost, 'mac');
+  await db
+    .prepare("UPDATE studio_records SET value=json_set(value,'$.seen',1) WHERE id='worker-connection'")
+    .run();
+  publicWorker = (await library()).worker;
+  assert.equal(publicWorker.online, false);
+  assert.equal(publicWorker.messagingLine, null);
+  await studio.post('/api/worker/claim', { ...reports, messagingLine: '555012345', renderHost: 'invalid' });
+  publicWorker = (await library()).worker;
+  assert.equal(publicWorker.messagingLine, null);
+  assert.equal(publicWorker.renderHost, null);
+  await studio.post('/api/worker/claim', { ...reports, renderHost: 'server' });
+  assert.equal((await library()).worker.renderHost, 'server');
   assert.equal((await library()).accounts[0].canPublish, true);
   await studio.post('/api/worker/claim', {
     ...reports,
@@ -167,7 +184,43 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
 
   // Ignore the queued conversational response to inspect the analysis job.
   const runner = { ...reports, messaging: false };
+  // Five older posts have an approved destination unavailable on this worker.
+  // They must stay queued while a later analysis AND render are claimed.
+  const insert = db.prepare(
+    'INSERT INTO studio_records (id,kind,state,version,updated,value) VALUES(?,?,?,1,1,?)',
+  );
+  const blocked = [];
+  for (let i = 0; i < 5; i++) {
+    const draftId = 'offline-draft-' + i,
+      jobId = 'offline-post-' + i;
+    blocked.push(
+      insert.bind(
+        draftId,
+        'draft',
+        'publishing',
+        JSON.stringify({ id: draftId, refId: id, accountId: acct, status: 'publishing' }),
+      ),
+    );
+    blocked.push(
+      insert.bind(
+        jobId,
+        'job',
+        'queued',
+        JSON.stringify({
+          id: jobId,
+          type: 'publish',
+          refId: id,
+          draftId,
+          status: 'queued',
+          attempts: 0,
+          publishTarget: { platform: 'instagram', handle: 'offline', externalId: '4567' },
+        }),
+      ),
+    );
+  }
+  await db.batch(blocked);
   const analysis = (await studio.post('/api/worker/claim', runner)).job;
+  assert.equal((await library()).worker.messagingLine, null);
   assert.equal(analysis.type, 'analyze');
   assert.equal(analysis.account.id, acct);
   await db
@@ -180,6 +233,13 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
     analysis: { summary: 'Test creative', mode: 'media', sourceAvailable: true, keywords: ['sky'] },
   });
   const render = (await studio.post('/api/worker/claim', runner)).job;
+  assert.equal(render.type, 'render');
+  assert.equal(
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM studio_records WHERE id LIKE 'offline-post-%' AND state='queued'")
+      .first('n'),
+    5,
+  );
   const { mediaId } = await studio.upload(render, video);
   await studio.action(render, 'finish', {
     mediaId,
@@ -219,19 +279,19 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
     409,
   );
   // The Reel and its intended destination can arrive as separate iMessage bubbles.
-  const before=(await library()).references.length;
-  const link=[{type:'link',value:'https://www.instagram.com/reel/fixture/'}];
-  assert.equal((await inbound('reel-first',link)).status,204);
-  assert.equal((await inbound('account-second',[{type:'text',value:'for @renamed'}])).status,204);
-  let refs=(await library()).references;
-  assert.equal(refs.length,before+1);
-  assert.equal(refs.find(r=>r.url===link[0].value).accountId,acct);
-  assert.equal((await inbound('account-first',[{type:'text',value:'@renamed'}])).status,204);
-  const later=[{type:'link',value:'https://www.instagram.com/reel/later/'}];
-  assert.equal((await inbound('reel-second',later)).status,204);
-  refs=(await library()).references;
-  assert.equal(refs.length,before+2);
-  assert.equal(refs.find(r=>r.url===later[0].value).accountId,acct);
+  const before = (await library()).references.length;
+  const link = [{ type: 'link', value: 'https://www.instagram.com/reel/fixture/' }];
+  assert.equal((await inbound('reel-first', link)).status, 204);
+  assert.equal((await inbound('account-second', [{ type: 'text', value: 'for @renamed' }])).status, 204);
+  let refs = (await library()).references;
+  assert.equal(refs.length, before + 1);
+  assert.equal(refs.find((r) => r.url === link[0].value).accountId, acct);
+  assert.equal((await inbound('account-first', [{ type: 'text', value: '@renamed' }])).status, 204);
+  const later = [{ type: 'link', value: 'https://www.instagram.com/reel/later/' }];
+  assert.equal((await inbound('reel-second', later)).status, 204);
+  refs = (await library()).references;
+  assert.equal(refs.length, before + 2);
+  assert.equal(refs.find((r) => r.url === later[0].value).accountId, acct);
   assert.equal((await post('pair', {})).status, 200);
   assert.equal((await library()).worker.online, false);
   await assert.rejects(studio.post('/api/worker/claim', reports), (e) => e.status === 401);

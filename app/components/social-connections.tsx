@@ -116,22 +116,29 @@ export function SocialConnections({
                 {details ? 'Hide setup' : 'Publishing setup'}
               </button>
             </div>
-            {details && (
-              <p className="subtle">
-                On your paired runner, set <code>REEL_RUNNER_PUBLIC_URL</code>,{' '}
-                <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and, if
-                needed, <code>META_LOGIN_CONFIG_ID</code>. Enable content
-                publishing in your Meta app and register the runner callback.
-                See <code>runner/README.md</code> in your installation.{' '}
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => go('?view=connections')}
-                >
-                  Agent connections
-                </button>
-              </p>
-            )}
+            {details &&
+              (studio.worker.renderHost !== 'server' ||
+              studio.worker.instagramConnectOnMac ? (
+                <p className="subtle">
+                  On your Mac, open <strong>Connect Instagram.command</strong>{' '}
+                  in the project’s <code>runner/macos</code> folder.
+                </p>
+              ) : (
+                <p className="subtle">
+                  On your paired runner, set <code>REEL_RUNNER_PUBLIC_URL</code>
+                  , <code>META_APP_ID</code>, <code>META_APP_SECRET</code> and,
+                  if needed, <code>META_LOGIN_CONFIG_ID</code>. Enable content
+                  publishing in your Meta app and register the runner callback.
+                  See <code>runner/README.md</code> in your installation.{' '}
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={() => go('?view=connections')}
+                  >
+                    Agent connections
+                  </button>
+                </p>
+              ))}
           </>
         )}
         {!connected && <CreateSocialAccount platform="instagram" />}

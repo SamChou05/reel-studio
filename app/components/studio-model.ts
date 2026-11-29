@@ -66,6 +66,8 @@ export type Studio = {
   worker: {
     online: boolean;
     messaging: boolean;
+    renderHost?: 'mac' | 'server' | null;
+    messagingLine?: string | null;
     instagramConnectAvailable?: boolean;
     instagramConnectOnMac?: boolean;
     publishingAccounts?: Array<{
@@ -76,6 +78,10 @@ export type Studio = {
   };
   exampleAvailable: boolean;
 };
+export function agentNumber(worker: Studio['worker']) {
+  const line = worker.messagingLine || '';
+  return worker.messaging && /^\+[1-9]\d{6,14}$/.test(line) ? line : '';
+}
 export const draftStatus: Record<Draft['status'], string> = {
   queued: 'Queued',
   rendering: 'Rendering',

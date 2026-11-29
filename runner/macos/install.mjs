@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import { access, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, delimiter } from 'node:path';
 import { homedir } from 'node:os';
+import { setTimeout as wait } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { studioOrigin } from '../http.mjs';
@@ -130,15 +131,41 @@ function launch(...args) {
 
 function loaded() { return launch('print', domain + '/' + label); }
 
-function stop() {
-  if (loaded().ok && !launch('bootout', domain + '/' + label).ok) throw new Error('launchd could not stop the worker.');
+function runningPid(info) {
+  if (!info.ok || !/^\s*state = running$/m.test(info.out)) return null;
+  return /^\s*pid = (\d+)$/m.exec(info.out)?.[1] || null;
+}
+
+async function stop() {
+  if (!loaded().ok) return;
+  const removed = launch('bootout', domain + '/' + label);
+  if (!removed.ok && loaded().ok) throw new Error('launchd could not stop the worker.');
+
+  // bootout returns after SIGTERM. The label stays registered while the current job drains.
+  const deadline = Date.now() + 310000;
+  while (loaded().ok) {
+    if (Date.now() >= deadline) throw new Error('Timed out waiting for the previous Mac worker to exit.');
+    await wait(300);
+  }
 }
 
 async function start() {
   await access(plist);
-  if (loaded().ok) return;
-  if (!launch('enable', domain + '/' + label).ok || !launch('bootstrap', domain, plist).ok)
-    throw new Error('launchd could not start the worker. Run this command from the logged-in Mac user session.');
+  if (!loaded().ok) {
+    if (!launch('enable', domain + '/' + label).ok || !launch('bootstrap', domain, plist).ok)
+      throw new Error('launchd could not start the worker. Run this command from the logged-in Mac user session.');
+  }
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const pid = runningPid(loaded());
+    if (pid) {
+      await wait(1000);
+      if (runningPid(loaded()) === pid) return;
+    } else {
+      await wait(250);
+    }
+  }
+  throw new Error('The new Mac worker did not stay running. Check the runner configuration.');
 }
 
 async function stage(node) {
@@ -198,7 +225,7 @@ async function main() {
   if (['stop', 'start', 'restart'].includes(action)) {
     if (action === 'stop' && !launch('disable', domain + '/' + label).ok)
       throw new Error('launchd could not disable the worker at future logins.');
-    if (action !== 'start') stop();
+    if (action !== 'start') await stop();
     if (action !== 'stop') await start();
     console.log(action === 'stop' ? 'Mac runner stopped.' : 'Mac runner started.');
     return;
@@ -229,7 +256,7 @@ async function main() {
   }
   await writeAtomic(configPath, JSON.stringify(config, null, 2) + '\n');
   if (!flags.includes('--no-start')) {
-    stop();
+    await stop();
     await start();
   }
   console.log(flags.includes('--no-start') ? 'Mac runner settings saved.' : 'Mac runner installed and started.');

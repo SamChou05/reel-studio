@@ -28,6 +28,7 @@ import {
   type Studio,
   StudioError,
   api,
+  agentNumber,
   accountLabel,
   draftStatus,
   sourceStatus,
@@ -115,28 +116,54 @@ function Connection({
 }) {
   const [token, setToken] = useState(''),
     [copied, setCopied] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const number = agentNumber(studio.worker);
+  const mac = studio.worker.renderHost === 'mac';
   const pair = () =>
     void run(async () => {
       setToken('');
       setCopied(false);
       const data = await api<{ token: string }>('/api/pair', 'POST', {});
       setToken(data.token);
+      setConfirmReplace(false);
     });
   return (
     <div className="detail narrow">
       <div className="review-note">
-        <strong>Cloud agent</strong>
+        <strong>{mac ? 'Mac renderer' : 'Renderer'}</strong>
         <p>{studio.worker.online ? 'Connected' : 'Offline'}</p>
       </div>
       <div className="review-note">
         <strong>iMessage</strong>
         <p>{studio.worker.messaging ? 'Connected' : 'Not connected'}</p>
+        {number && (
+          <p>
+            <a className="link" href={'sms:' + number}>
+              Text your agent
+            </a>{' '}
+            · {number}
+          </p>
+        )}
+        {!studio.worker.messaging && (
+          <p className="subtle">
+            {studio.worker.renderHost === 'server' ? (
+              <>
+                Connect your Linq number using the iMessage setup in{' '}
+                <code>runner/README.md</code>.
+              </>
+            ) : (
+              <>
+                On your Mac, open <strong>Connect iMessage.command</strong> in
+                the project’s <code>runner/macos</code> folder.
+              </>
+            )}
+          </p>
+        )}
       </div>
       <div className="detail-head">
         <h2>Pair your agent</h2>
         <p className="subtle">
-          Use a pairing token when setting up your cloud runner. It connects the
-          runner to this workspace.
+          Use a pairing token to connect your renderer to this workspace.
         </p>
       </div>
       {token ? (
@@ -173,10 +200,38 @@ function Connection({
             </button>
           </div>
         </div>
+      ) : confirmReplace ? (
+        <div className="inset">
+          <strong>Replace the pairing token?</strong>
+          <p className="subtle">
+            This disconnects the paired renderer. Pair it again with the new
+            token to resume processing.
+          </p>
+          <div className="form-actions">
+            <button className="btn" disabled={busy} onClick={pair}>
+              Confirm replacement
+            </button>
+            <button
+              className="quiet"
+              disabled={busy}
+              onClick={() => setConfirmReplace(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       ) : (
         <div>
-          <button className="btn" disabled={busy} onClick={pair}>
-            Create pairing token
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              studio.worker.online ? setConfirmReplace(true) : pair()
+            }
+          >
+            {studio.worker.online
+              ? 'Replace pairing token'
+              : 'Create pairing token'}
           </button>
         </div>
       )}
@@ -443,6 +498,7 @@ export default function Home() {
         <NewReference
           key={'new-ref' + filter}
           accounts={s.accounts}
+          worker={s.worker}
           preferred={s.accounts.some((a) => a.id === filter) ? filter : ''}
           {...common}
         />

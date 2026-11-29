@@ -24,6 +24,7 @@ function runChild(command, args, input) {
   });
 }
 async function connect() {
+  const startedAt = new Date().toISOString();
   let session = await linqJson(['tokens', 'show']);
   if (!session?.token) {
     console.log('Sign in to Linq for a shared iMessage number. Enter the email code here.');
@@ -55,7 +56,7 @@ async function connect() {
   if (!line) throw new Error('Your Linq account has no assigned iMessage number yet.');
   await runChild(process.execPath, [installer, 'configure', '--stdin'], {
     LINQ_API_KEY: session.token, LINQ_LINE: line, LINQ_ALLOWED_SENDERS: sender,
-    LINQ_TRANSPORT: 'poll', LINQ_START_AT: new Date().toISOString()
+    LINQ_TRANSPORT: 'poll', LINQ_START_AT: startedAt
   });
   console.log('Text a Reel to ' + line + ' from your authorized phone. Include @yourhandle to choose a studio account, or send just the Reel for a suggestion.');
 }

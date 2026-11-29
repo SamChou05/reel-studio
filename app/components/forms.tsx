@@ -8,6 +8,7 @@ import {
   type Platform,
   type Source,
   type Studio,
+  agentNumber,
   platforms,
   api,
   safeUrl,
@@ -202,16 +203,22 @@ export function AccountScreen({
 
 export function NewReference({
   accounts,
+  worker,
   preferred,
   run,
   refresh,
   go,
   busy,
-}: Common & { accounts: Account[]; preferred: string }) {
+}: Common & {
+  accounts: Account[];
+  worker: Studio['worker'];
+  preferred: string;
+}) {
   const [note, setNote] = useState(''),
     [url, setUrl] = useState(''),
     [file, setFile] = useState<File>();
   const [destination, setDestination] = useState(preferred);
+  const number = agentNumber(worker);
   async function submit(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
@@ -277,6 +284,20 @@ export function NewReference({
           Send reference
           <ArrowRight className="ico" />
         </button>
+        {number ? (
+          <a className="quiet" href={'sms:' + number}>
+            Text your agent
+          </a>
+        ) : (
+          <a
+            className="quiet"
+            href="?view=connections"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            iMessage setup
+          </a>
+        )}
       </div>
     </form>
   );

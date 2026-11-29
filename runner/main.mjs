@@ -59,6 +59,8 @@ while (!stopped) {
     });
     const { job } = await studio.post('/api/worker/claim', {
       messaging: Boolean((webhook && server?.listening) || poller?.healthy),
+      messagingLine: env.LINQ_LINE || '',
+      renderHost: process.platform === 'darwin' ? 'mac' : 'server',
       publishingAccounts,
       instagramConnectUrl: onboarding?.connectUrl,
     });
