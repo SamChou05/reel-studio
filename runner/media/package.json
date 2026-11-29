@@ -1,0 +1,9 @@
+{
+  "name": "reel-studio-media",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "@napi-rs/canvas": "1.2.1"
+  }
+}

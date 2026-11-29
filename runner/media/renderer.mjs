@@ -1,0 +1,424 @@
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { command, ffmpeg, MediaError } from './process.mjs';
+
+const W = 720,
+  H = 1280,
+  FPS = 24;
+// Minimal Linux images often ship without any fonts. Keep captions available offline.
+for (const fontFile of ['Barlow-Regular.ttf', 'Barlow-SemiBold.ttf']) {
+  GlobalFonts.registerFromPath(fileURLToPath(new URL('./fonts/' + fontFile, import.meta.url)), 'Barlow');
+}
+const font = 'Arial, Helvetica Neue, DejaVu Sans, Barlow, sans-serif';
+const bounded = (v, min, max) => Math.max(min, Math.min(max, v));
+const smooth = (t) => {
+  t = bounded(t, 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const validColor = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
+function ink(color) {
+  const c = [1, 3, 5]
+    .map((i) => parseInt(color.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722 > 0.25 ? '#101010' : '#ffffff';
+}
+function wrap(ctx, value, maxWidth) {
+  const result = [];
+  let line = '';
+  for (const word of String(value || '')
+    .trim()
+    .split(/\s+/u)) {
+    const next = line ? line + ' ' + word : word;
+    if (ctx.measureText(next).width <= maxWidth) {
+      line = next;
+      continue;
+    }
+    if (line) result.push(line);
+    line = '';
+    for (const char of word) {
+      if (line && ctx.measureText(line + char).width > maxWidth) {
+        result.push(line);
+        line = '';
+      }
+      line += char;
+    }
+  }
+  if (line) result.push(line);
+  return result;
+}
+function typography(
+  ctx,
+  value,
+  x,
+  y,
+  { width, maxHeight, fontSize, minSize = 20, weight = 'normal', lineHeight = 1.1 }
+) {
+  let size = fontSize,
+    lines;
+  for (; size >= minSize; size -= 2) {
+    ctx.font = weight + ' ' + size + 'px ' + font;
+    lines = wrap(ctx, value, width);
+    if (lines.length * size * lineHeight <= maxHeight) break;
+  }
+  size = Math.max(size, minSize);
+  ctx.font = weight + ' ' + size + 'px ' + font;
+  lines = wrap(ctx, value, width);
+  let yy = y;
+  for (const line of lines) {
+    ctx.fillText(line, x, yy, width);
+    yy += size * lineHeight;
+  }
+  return yy;
+}
+function pathFor(ctx, m, w, h) {
+  ctx.beginPath();
+  switch (m.shape) {
+    case 'ellipse':
+    case 'ring':
+      ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
+      break;
+    case 'triangle':
+      ctx.moveTo(0, -h / 2);
+      ctx.lineTo(w / 2, h / 2);
+      ctx.lineTo(-w / 2, h / 2);
+      ctx.closePath();
+      break;
+    case 'capsule':
+      ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.49);
+      break;
+    case 'line':
+      ctx.moveTo(-w / 2, 0);
+      ctx.lineTo(w / 2, 0);
+      break;
+    case 'arc':
+      ctx.ellipse(0, 0, w / 2, h / 2, 0, 0.08 * Math.PI, 1.05 * Math.PI);
+      break;
+    case 'star':
+      for (let i = 0; i < 10; i++) {
+        const radius = i % 2 ? 0.44 : 1,
+          angle = (i * Math.PI) / 5 - Math.PI / 2;
+        const x = Math.cos(angle) * w * 0.5 * radius,
+          y = Math.sin(angle) * h * 0.5 * radius;
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.closePath();
+      break;
+    default:
+      ctx.rect(-w / 2, -h / 2, w, h);
+  }
+}
+function illustration(ctx, scene, local, progress) {
+  const scale = 5.8,
+    enter = smooth(local / 0.55);
+  const movement = {
+    rise: [0, 22 * (1 - enter) - 12 * progress, 0, 1],
+    orbit: [
+      Math.sin(progress * Math.PI * 2) * 13,
+      -Math.cos(progress * Math.PI * 2) * 6,
+      Math.sin(progress * Math.PI * 2) * 0.025,
+      1
+    ],
+    slide: [28 * (1 - enter) - 10 * progress, 0, 0, 1],
+    pulse: [0, 0, 0, 1 + Math.sin(progress * Math.PI) * 0.045]
+  }[scene.motif] || [0, 0, 0, 1];
+  ctx.save();
+  ctx.translate(W / 2 + movement[0], H * 0.397 + movement[1]);
+  ctx.rotate(movement[2]);
+  ctx.scale(movement[3], movement[3]);
+  for (const mark of scene.marks || []) {
+    const w = Math.max(2, Math.min(135, mark.w || 10) * scale),
+      h = Math.max(2, Math.min(135, mark.h || 10) * scale);
+    ctx.save();
+    ctx.translate((mark.x - 50) * scale, (mark.y - 50) * scale);
+    ctx.rotate(((mark.rotation || 0) * Math.PI) / 180);
+    ctx.fillStyle = ctx.strokeStyle = validColor(mark.color) ? mark.color : '#f5f4ec';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    pathFor(ctx, mark, w, h);
+    if (['ring', 'line', 'arc'].includes(mark.shape)) {
+      ctx.lineWidth = mark.shape === 'line' ? bounded(h, 3, 22) : bounded(Math.min(w, h) * 0.1, 3, 16);
+      ctx.stroke();
+    } else ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function paint(ctx, plan, time, openingTitle) {
+  let index = 0,
+    local = time;
+  while (index < plan.scenes.length - 1 && local >= plan.scenes[index].duration) {
+    local -= plan.scenes[index].duration;
+    index++;
+  }
+  const scene = plan.scenes[index],
+    progress = bounded(local / scene.duration, 0, 1),
+    background = validColor(scene.color) ? scene.color : '#17222a',
+    foreground = ink(background);
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, W, H);
+  illustration(ctx, scene, local, progress);
+  ctx.save();
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = foreground;
+  if (plan.handle) {
+    ctx.globalAlpha = 0.88;
+    ctx.font = '600 26px ' + font;
+    ctx.fillText(String(plan.handle).slice(0, 60), 48, 65, W - 100);
+  }
+  ctx.globalAlpha = 1;
+  const textY = H * 0.66 + (1 - smooth((local + 0.18) / 0.45)) * 16;
+  const after = typography(
+    ctx,
+    index === 0 && openingTitle !== undefined ? openingTitle : scene.headline,
+    48,
+    textY,
+    { width: W - 96, maxHeight: 226, fontSize: 75, minSize: 28, weight: 'bold', lineHeight: 1.04 }
+  );
+  ctx.globalAlpha = 0.94;
+  typography(ctx, scene.detail, 50, after + 15, {
+    width: W - 112,
+    maxHeight: Math.max(66, H - after - 81),
+    fontSize: 35,
+    minSize: 22,
+    lineHeight: 1.18
+  });
+  ctx.restore();
+}
+function scoreSample(t, boundaries) {
+  const roots = [196, 246.94, 220, 164.81, 196];
+  let i = 0;
+  while (i < boundaries.length - 1 && t >= boundaries[i + 1]) i++;
+  const phase = t - boundaries[i],
+    root = roots[i % roots.length],
+    beat = phase % 0.6;
+  const chime = Math.sin(2 * Math.PI * root * 2 * t) * Math.exp(-beat * 7.5) * 0.045;
+  const pad = (Math.sin(2 * Math.PI * root * t) + 0.4 * Math.sin(2 * Math.PI * root * 1.5 * t)) * 0.022;
+  return (chime + pad) * Math.min(1, phase / 0.06);
+}
+async function composeAudio(plan, dir, full, trimStart, trimEnd) {
+  const sampleRate = 24000,
+    boundaries = [];
+  let position = 0;
+  plan.scenes.forEach((s) => {
+    boundaries.push(position);
+    position += s.duration;
+  });
+  const voices = [];
+  const noVoice = process.env.REEL_NARRATION === 'off';
+  for (let i = 0; i < plan.scenes.length && !noVoice; i++) {
+    const scene = plan.scenes[i],
+      text = [scene.headline, scene.detail].filter(Boolean).join('. ').slice(0, 330);
+    const file = path.join(dir, 'voice-' + i + (process.platform === 'darwin' ? '.aiff' : '.wav'));
+    try {
+      const executable = process.platform === 'darwin' ? 'say' : 'espeak-ng';
+      const args =
+        process.platform === 'darwin'
+          ? ['-r', '175', '-o', file, '--', text]
+          : ['-s', '172', '-w', file, '--', text];
+      const tts = await command(executable, args, { timeout: 15000, allowFailure: true });
+      if (tts.code !== 0) continue;
+      const pcm = path.join(dir, 'voice-' + i + '.pcm');
+      const decoded = await command(
+        ffmpeg,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-nostdin',
+          '-i',
+          file,
+          '-vn',
+          '-ar',
+          String(sampleRate),
+          '-ac',
+          '1',
+          '-f',
+          's16le',
+          '-y',
+          pcm
+        ],
+        { timeout: 10000, allowFailure: true }
+      );
+      if (decoded.code !== 0) continue;
+      const data = await readFile(pcm),
+        n = Math.floor(data.length / 2);
+      if (!n || !data.some((v) => v !== 0)) continue;
+      const seconds = n / sampleRate;
+      // Preserve an intelligible voice: up to 1.45× playback for short scenes,
+      // otherwise retain the original score and on-screen copy for that scene.
+      const available = Math.max(0.5, scene.duration - 0.24);
+      if (seconds / available > 1.45) continue;
+      const speed = Math.max(1, seconds / available);
+      voices.push({ start: boundaries[i] + 0.08, samples: n, data, speed, duration: seconds / speed });
+    } catch {
+      /* System speech is optional; the original instrumental track is portable. */
+    }
+  }
+  const frames = Math.ceil((full - trimStart - trimEnd) * sampleRate),
+    audio = Buffer.alloc(44 + frames * 2);
+  audio.write('RIFF');
+  audio.writeUInt32LE(audio.length - 8, 4);
+  audio.write('WAVEfmt ', 8);
+  audio.writeUInt32LE(16, 16);
+  audio.writeUInt16LE(1, 20);
+  audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(sampleRate, 24);
+  audio.writeUInt32LE(sampleRate * 2, 28);
+  audio.writeUInt16LE(2, 32);
+  audio.writeUInt16LE(16, 34);
+  audio.write('data', 36);
+  audio.writeUInt32LE(frames * 2, 40);
+  for (let f = 0; f < frames; f++) {
+    const t = f / sampleRate + trimStart,
+      voice = voices.find((v) => t >= v.start && t < v.start + v.duration);
+    let sample = scoreSample(t, boundaries);
+    if (voice) {
+      const sampleIndex = Math.min(
+        voice.samples - 1,
+        Math.floor((t - voice.start) * sampleRate * voice.speed)
+      );
+      sample = sample * 0.55 + (voice.data.readInt16LE(sampleIndex * 2) / 32768) * 0.84;
+    }
+    const envelope = Math.min(1, f / (sampleRate * 0.045), (frames - f) / (sampleRate * 0.1));
+    audio.writeInt16LE(Math.round(bounded(sample * envelope, -1, 1) * 32766), 44 + f * 2);
+  }
+  const output = path.join(dir, 'score.wav');
+  await writeFile(output, audio);
+  return { output, kind: voices.length ? 'narration-and-score' : 'original-score' };
+}
+
+export async function renderDraft({ plan, workDir, outputPath, trimStart = 0, trimEnd = 0, overlayTitle }) {
+  if (
+    !Array.isArray(plan?.scenes) ||
+    !plan.scenes.length ||
+    plan.scenes.length > 10 ||
+    plan.scenes.some(
+      (s) => !(s.duration > 0 && s.duration <= 15) || !Array.isArray(s.marks) || s.marks.length > 30
+    )
+  ) {
+    throw new MediaError('plan_invalid', 'A valid illustrated scene plan is required to render.');
+  }
+  const full = plan.scenes.reduce((n, s) => n + Number(s.duration), 0);
+  trimStart = Number(trimStart);
+  trimEnd = Number(trimEnd);
+  if (
+    !Number.isFinite(trimStart) ||
+    !Number.isFinite(trimEnd) ||
+    trimStart < 0 ||
+    trimEnd < 0 ||
+    full - trimStart - trimEnd < 0.5 ||
+    full > 80
+  )
+    throw new MediaError(
+      'invalid_trim',
+      'Keep at least half a second of the draft and use a valid trim range.'
+    );
+  const output = path.resolve(outputPath);
+  await mkdir(path.resolve(workDir || path.dirname(output)), { recursive: true });
+  await mkdir(path.dirname(output), { recursive: true });
+  // Put the pending MP4 on the destination filesystem so replacement is atomic.
+  const temp = await mkdtemp(path.join(path.dirname(output), '.render-'));
+  let encoder;
+  try {
+    const audioPlan =
+      typeof overlayTitle === 'string'
+        ? {
+            ...plan,
+            scenes: plan.scenes.map((s, i) => (i ? s : { ...s, headline: overlayTitle.slice(0, 110) }))
+          }
+        : plan;
+    const audio = await composeAudio(audioPlan, temp, full, trimStart, trimEnd);
+    const duration = full - trimStart - trimEnd,
+      frames = Math.ceil(duration * FPS - 1e-6),
+      canvas = createCanvas(W, H),
+      ctx = canvas.getContext('2d');
+    const temporary = path.join(temp, 'draft.mp4');
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-nostdin',
+      '-threads',
+      '2',
+      '-f',
+      'rawvideo',
+      '-pixel_format',
+      'rgba',
+      '-video_size',
+      W + 'x' + H,
+      '-framerate',
+      String(FPS),
+      '-i',
+      'pipe:0',
+      '-i',
+      audio.output,
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a:0',
+      '-c:v',
+      'libx264',
+      '-profile:v',
+      'main',
+      '-level',
+      '3.1',
+      '-pix_fmt',
+      'yuv420p',
+      '-preset',
+      'veryfast',
+      '-threads',
+      '2',
+      '-crf',
+      '20',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '72k',
+      '-ar',
+      '48000',
+      '-ac',
+      '1',
+      '-t',
+      duration.toFixed(3),
+      '-movflags',
+      '+faststart',
+      '-y',
+      temporary
+    ];
+    encoder = spawn(ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+    encoder.stdin.on('error', () => {});
+    encoder.stderr.resume();
+    const closed = once(encoder, 'close');
+    // Observe errors even if the encoder terminates before the first frame.
+    closed.catch(() => {});
+    for (let i = 0; i < frames; i++) {
+      paint(
+        ctx,
+        plan,
+        i / FPS + trimStart,
+        typeof overlayTitle === 'string' ? overlayTitle.slice(0, 110) : undefined
+      );
+      const rgba = canvas.data();
+      // Waiting for the write callback also keeps the canvas pixel view stable.
+      await new Promise((resolve, reject) => encoder.stdin.write(rgba, (e) => (e ? reject(e) : resolve())));
+    }
+    encoder.stdin.end();
+    const [status] = await closed;
+    if (status !== 0) throw new MediaError('render_failed', 'The MP4 encoder could not complete the draft.');
+    await rename(temporary, output);
+    return {
+      outputPath: output,
+      duration: Number(duration.toFixed(3)),
+      width: W,
+      height: H,
+      audio: audio.kind
+    };
+  } finally {
+    if (encoder && encoder.exitCode === null) encoder.kill('SIGKILL');
+    await rm(temp, { recursive: true, force: true });
+  }
+}

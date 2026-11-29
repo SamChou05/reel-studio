@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+copy_only=false
+if [[ "${1:-}" == --copy-only ]]; then copy_only=true; shift; fi
+if [[ "$#" != 1 || ! "$1" =~ ^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+  echo 'Usage: ssh-install [--copy-only] user@your-existing-linux-VM' >&2; exit 2
+fi
+target=$1
+cd -- "$(dirname -- "$0")/.."
+files=(media/*.mjs media/package.json media/package-lock.json media/fonts/*.ttf media/fonts/OFL.txt
+       deploy/Dockerfile deploy/Dockerfile.dockerignore deploy/Proxy.Dockerfile deploy/Proxy.Dockerfile.dockerignore
+       deploy/Caddyfile deploy/compose.yaml deploy/configure.py deploy/operator deploy/README.md)
+for entry in *.mjs; do if [[ "$entry" != *.test.mjs ]]; then files+=("$entry"); fi; done
+# Linux mv -T atomically replaces the old release pointer after transfer.
+COPYFILE_DISABLE=1 tar -czf - "${files[@]}" | ssh -T -- "$target" '
+  set -eu
+  umask 077
+  base="$HOME/.local/share/reel-studio"
+  mkdir -p "$base/releases"
+  release=$(mktemp -d "$base/releases/reel.XXXXXXXX")
+  tar -xzf - -C "$release"
+  chmod 700 "$release/deploy/operator"
+  bash -n "$release/deploy/operator"
+  ln -s "$release" "$release/next"
+  mv -Tf "$release/next" "$base/current"
+'
+if [[ "$copy_only" == false ]]; then
+  ssh -t -- "$target" 'exec "$HOME/.local/share/reel-studio/current/deploy/operator" setup'
+fi

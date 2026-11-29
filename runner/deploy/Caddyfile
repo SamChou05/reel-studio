@@ -1,0 +1,24 @@
+{
+	http_port 8080
+	https_port 8443
+	auto_https disable_redirects
+	admin off
+	log default {
+		level WARN
+		exclude http.log.access http.log.error
+	}
+}
+
+http://{$RUNNER_PUBLIC_HOSTNAME} {
+	redir https://{host}{uri} 308
+}
+
+https://{$RUNNER_PUBLIC_HOSTNAME} {
+	@receiver path /webhooks/linq /connect/instagram /connect/instagram/*
+	handle @receiver {
+		reverse_proxy runner:8788
+	}
+	handle {
+		respond 404
+	}
+}

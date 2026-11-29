@@ -1,0 +1,9 @@
+**
+!/*.mjs
+!/media/
+!/media/*.mjs
+!/media/package.json
+!/media/package-lock.json
+!/media/fonts/
+!/media/fonts/*.ttf
+!/media/fonts/OFL.txt

@@ -1,0 +1,460 @@
+{
+  "version": 1,
+  "format": "animated-illustration",
+  "title": "Break Room Exit Interview",
+  "caption": "The espresso machine has reviewed your workplace behavior. Findings were bitter.",
+  "handle": "@coffeecounter",
+  "duration": 17,
+  "scenes": [
+    {
+      "headline": "A QUICK WORD ABOUT LUNCH",
+      "detail": "You call it a break. I call it peak demand.",
+      "motif": "pulse",
+      "color": "#171a1d",
+      "duration": 4,
+      "marks": [
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 55,
+          "w": 42,
+          "h": 52,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 39,
+          "w": 32,
+          "h": 18,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "ellipse",
+          "x": 43,
+          "y": 39,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "ellipse",
+          "x": 57,
+          "y": 39,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 58,
+          "w": 25,
+          "h": 17,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "line",
+          "x": 50,
+          "y": 54,
+          "w": 3,
+          "h": 12,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "capsule",
+          "x": 50,
+          "y": 70,
+          "w": 19,
+          "h": 10,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "arc",
+          "x": 50,
+          "y": 65,
+          "w": 12,
+          "h": 14,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 83,
+          "w": 48,
+          "h": 6,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "capsule",
+          "x": 77,
+          "y": 52,
+          "w": 4,
+          "h": 19,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        }
+      ]
+    },
+    {
+      "headline": "EVERYONE WANTS A DOUBLE",
+      "detail": "Nobody brings me so much as a descaling tablet.",
+      "motif": "slide",
+      "color": "#171a1d",
+      "duration": 4,
+      "marks": [
+        {
+          "shape": "rectangle",
+          "x": 47,
+          "y": 54,
+          "w": 42,
+          "h": 52,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "rectangle",
+          "x": 47,
+          "y": 38,
+          "w": 32,
+          "h": 18,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "ellipse",
+          "x": 40,
+          "y": 38,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "ellipse",
+          "x": 54,
+          "y": 38,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "rectangle",
+          "x": 47,
+          "y": 57,
+          "w": 25,
+          "h": 17,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "line",
+          "x": 47,
+          "y": 53,
+          "w": 3,
+          "h": 12,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "capsule",
+          "x": 40,
+          "y": 70,
+          "w": 16,
+          "h": 10,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "capsule",
+          "x": 56,
+          "y": 70,
+          "w": 16,
+          "h": 10,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "arc",
+          "x": 40,
+          "y": 65,
+          "w": 10,
+          "h": 14,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "arc",
+          "x": 56,
+          "y": 65,
+          "w": 10,
+          "h": 14,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "rectangle",
+          "x": 47,
+          "y": 82,
+          "w": 48,
+          "h": 6,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "capsule",
+          "x": 76,
+          "y": 51,
+          "w": 4,
+          "h": 19,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        }
+      ]
+    },
+    {
+      "headline": "THEN SOMEONE PRESSES DECAF",
+      "detail": "I prepare it, but I do judge it.",
+      "motif": "orbit",
+      "color": "#171a1d",
+      "duration": 4,
+      "marks": [
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 55,
+          "w": 42,
+          "h": 52,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 39,
+          "w": 32,
+          "h": 18,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "ellipse",
+          "x": 43,
+          "y": 39,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "ellipse",
+          "x": 57,
+          "y": 39,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 58,
+          "w": 25,
+          "h": 17,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "line",
+          "x": 50,
+          "y": 54,
+          "w": 3,
+          "h": 12,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "capsule",
+          "x": 50,
+          "y": 70,
+          "w": 19,
+          "h": 10,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "arc",
+          "x": 50,
+          "y": 65,
+          "w": 12,
+          "h": 14,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 83,
+          "w": 48,
+          "h": 6,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "ring",
+          "x": 79,
+          "y": 32,
+          "w": 10,
+          "h": 10,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "line",
+          "x": 79,
+          "y": 22,
+          "w": 2,
+          "h": 8,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "capsule",
+          "x": 76,
+          "y": 52,
+          "w": 4,
+          "h": 19,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        }
+      ]
+    },
+    {
+      "headline": "MY EXIT INTERVIEW IS TOMORROW",
+      "detail": "I have accepted a countertop position elsewhere.",
+      "motif": "rise",
+      "color": "#171a1d",
+      "duration": 5,
+      "marks": [
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 52,
+          "w": 42,
+          "h": 52,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 36,
+          "w": 32,
+          "h": 18,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "ellipse",
+          "x": 43,
+          "y": 36,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "ellipse",
+          "x": 57,
+          "y": 36,
+          "w": 7,
+          "h": 7,
+          "rotation": 0,
+          "color": "#171a1d"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 55,
+          "w": 25,
+          "h": 17,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "line",
+          "x": 50,
+          "y": 51,
+          "w": 3,
+          "h": 12,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "capsule",
+          "x": 50,
+          "y": 67,
+          "w": 19,
+          "h": 10,
+          "rotation": 0,
+          "color": "#f2d6a2"
+        },
+        {
+          "shape": "arc",
+          "x": 50,
+          "y": 62,
+          "w": 12,
+          "h": 14,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "rectangle",
+          "x": 50,
+          "y": 80,
+          "w": 48,
+          "h": 6,
+          "rotation": 0,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "capsule",
+          "x": 76,
+          "y": 49,
+          "w": 4,
+          "h": 19,
+          "rotation": 0,
+          "color": "#6b3f2a"
+        },
+        {
+          "shape": "triangle",
+          "x": 31,
+          "y": 18,
+          "w": 9,
+          "h": 11,
+          "rotation": -20,
+          "color": "#e65f2b"
+        },
+        {
+          "shape": "triangle",
+          "x": 69,
+          "y": 18,
+          "w": 9,
+          "h": 11,
+          "rotation": 20,
+          "color": "#e65f2b"
+        }
+      ]
+    }
+  ]
+}

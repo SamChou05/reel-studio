@@ -1,0 +1,523 @@
+'use client';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { Plus, ArrowRight } from 'lucide-react';
+import { CreateSocialAccount, SocialConnections } from './social-connections';
+import {
+  type Account,
+  type Brief,
+  type Platform,
+  type Source,
+  type Studio,
+  platforms,
+  api,
+  safeUrl,
+  sourceTitle,
+  accountLabel,
+  sourceStatus,
+  shortDate,
+} from './studio-model';
+
+export type RunAction = (effect: () => Promise<void>) => Promise<void>;
+type Common = {
+  busy: boolean;
+  run: RunAction;
+  go: (query: string) => void;
+  refresh: () => Promise<void>;
+};
+const blank: Brief = {
+  name: '',
+  handle: '',
+  platform: 'instagram',
+  about: '',
+  tone: '',
+};
+
+export function BriefForm({
+  initial,
+  submit,
+  action,
+  busy,
+  suggested = false,
+  extra,
+}: {
+  initial?: Partial<Brief>;
+  submit: (brief: Brief) => void;
+  action: string;
+  busy: boolean;
+  suggested?: boolean;
+  extra?: ReactNode | ((platform: Platform) => ReactNode);
+}) {
+  const handleHint = useId();
+  const [form, setForm] = useState<Brief>({
+    ...blank,
+    name: initial?.name || blank.name,
+    handle: initial?.handle || blank.handle,
+    platform: initial?.platform || blank.platform,
+    about: initial?.about || blank.about,
+    tone: initial?.tone || blank.tone,
+  });
+  function field(name: keyof Brief, value: string) {
+    setForm((previous) => ({ ...previous, [name]: value }));
+  }
+  return (
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit({ ...form, name: form.name.trim() });
+      }}
+    >
+      <label className="field">
+        Account name
+        <input
+          required
+          maxLength={100}
+          value={form.name}
+          onChange={(e) => field('name', e.target.value)}
+          placeholder="e.g. Orbit Notes"
+        />
+      </label>
+      <div className="pair">
+        <label className="field">
+          Platform
+          <select
+            value={form.platform}
+            onChange={(e) => field('platform', e.target.value as Platform)}
+          >
+            {Object.entries(platforms).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          {suggested ? 'Suggested handle' : 'Handle'}
+          <input
+            aria-label={suggested ? 'Suggested handle' : 'Handle'}
+            aria-describedby={suggested ? handleHint : undefined}
+            value={form.handle}
+            maxLength={65}
+            onChange={(e) => field('handle', e.target.value)}
+            placeholder="@account"
+          />
+          {suggested && (
+            <small id={handleHint}>
+              Only {platforms[form.platform]} can confirm availability during
+              signup.
+            </small>
+          )}
+        </label>
+      </div>
+      <label className="field">
+        What is this account about?
+        <textarea
+          required
+          maxLength={1000}
+          value={form.about}
+          rows={3}
+          onChange={(e) => field('about', e.target.value)}
+          placeholder="Topics, audience and recurring formats"
+        />
+      </label>
+      <label className="field">
+        Tone of voice
+        <textarea
+          maxLength={1000}
+          value={form.tone}
+          rows={2}
+          onChange={(e) => field('tone', e.target.value)}
+          placeholder="How the opening, captions and pacing should feel"
+        />
+      </label>
+      {typeof extra === 'function' ? extra(form.platform) : extra}
+      <div className="form-actions">
+        <button
+          className="btn primary"
+          disabled={busy || !form.name.trim() || !form.about.trim()}
+        >
+          {action}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function AccountScreen({
+  account,
+  studio,
+  imported,
+  run,
+  refresh,
+  go,
+  busy,
+}: Common & { account?: Account; studio: Studio; imported?: Partial<Brief> }) {
+  function submit(brief: Brief) {
+    void run(async () => {
+      const canonical = (value: string) =>
+        value.replace(/^@/, '').trim().toLowerCase();
+      const connected = studio.worker.publishingAccounts?.find(
+        (item) =>
+          item.platform === brief.platform &&
+          canonical(item.handle) === canonical(brief.handle),
+      );
+      const { id } = await api<{ id: string }>(
+        account
+          ? '/api/accounts/' + encodeURIComponent(account.id)
+          : '/api/accounts',
+        account ? 'PATCH' : 'POST',
+        connected ? { ...brief, externalId: connected.externalId } : brief,
+      );
+      await refresh();
+      go('?view=accounts&saved=' + encodeURIComponent(id));
+    });
+  }
+  return (
+    <div className="detail narrow">
+      <BriefForm
+        initial={account || imported}
+        submit={submit}
+        action={account ? 'Save account' : 'Add account profile'}
+        busy={busy}
+        extra={
+          <p className="subtle">
+            {account?.canPublish
+              ? 'Direct publishing is available for this account.'
+              : 'This profile guides your agent. Direct publishing requires a connected social account.'}
+          </p>
+        }
+      />
+      {(!account || account.platform === 'instagram') && (
+        <SocialConnections
+          studio={studio}
+          busy={busy}
+          run={run}
+          go={go}
+          connected={account?.canPublish}
+        />
+      )}
+    </div>
+  );
+}
+
+export function NewReference({
+  accounts,
+  preferred,
+  run,
+  refresh,
+  go,
+  busy,
+}: Common & { accounts: Account[]; preferred: string }) {
+  const [note, setNote] = useState(''),
+    [url, setUrl] = useState(''),
+    [file, setFile] = useState<File>();
+  const [destination, setDestination] = useState(preferred);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      const form = new FormData();
+      if (url.trim()) form.set('url', url.trim());
+      if (note.trim()) form.set('note', note.trim());
+      if (destination) form.set('accountId', destination);
+      if (file) form.set('file', file);
+      const { id } = await api<{ id: string }>('/api/references', 'POST', form);
+      await refresh();
+      go('?ref=' + encodeURIComponent(id));
+    });
+  }
+  return (
+    <form className="form narrow" onSubmit={submit}>
+      <label className="field">
+        Reference link
+        <input
+          pattern="https://.+"
+          title="Enter a link that begins with https://"
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="Paste a Reel, TikTok or video URL"
+        />
+      </label>
+      <label className="field">
+        Direction
+        <textarea
+          rows={3}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="What should the agent borrow or change?"
+        />
+      </label>
+      <label className="field">
+        Video attachment (up to 25 MB)
+        <input
+          type="file"
+          accept=".mp4,.mov,.webm,.m4v,video/mp4,video/quicktime,video/webm,video/x-m4v"
+          onChange={(e) => setFile(e.target.files?.[0])}
+        />
+      </label>
+      <label className="field">
+        Account
+        <select
+          value={destination}
+          onChange={(e) => setDestination(e.target.value)}
+        >
+          <option value="">Suggest an account</option>
+          {accounts.map((a) => (
+            <option value={a.id} key={a.id}>
+              {a.name} · {platforms[a.platform]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="form-actions">
+        <button
+          className="btn primary"
+          disabled={busy || (!note.trim() && !url.trim() && !file)}
+        >
+          Send reference
+          <ArrowRight className="ico" />
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function ReferenceDetail({
+  item,
+  studio,
+  busy,
+  run,
+  refresh,
+  go,
+}: Common & { item: Source; studio: Studio }) {
+  const [override, setOverride] = useState(''),
+    [newProfile, setNewProfile] = useState(false);
+  const [note, setNote] = useState(item.note || ''),
+    [file, setFile] = useState<File>();
+  const account = studio.accounts.find((a) => a.id === item.accountId);
+  const recommendation = item.suggestion;
+  const recommendedAccount = studio.accounts.find(
+    (a) => a.id === recommendation?.accountId,
+  );
+  const proposed =
+    recommendation && !recommendedAccount
+      ? {
+          ...recommendation,
+          handle:
+            recommendation.handle?.trim().replace(/^@/, '') ||
+            recommendation.name
+              .normalize('NFKD')
+              .toLowerCase()
+              .replace(/[^a-z0-9_.]/g, '')
+              .slice(0, 30) ||
+            'newseries',
+        }
+      : undefined;
+  const url = safeUrl(item.url);
+  const related = studio.drafts.filter((d) => d.refId === item.id);
+  const assign = (value: { accountId: string } | { newAccount: Brief }) =>
+    void run(async () => {
+      await api(
+        '/api/references/' + encodeURIComponent(item.id) + '/assign',
+        'POST',
+        value,
+      );
+      setNewProfile(false);
+      await refresh();
+    });
+  const upload = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const form = new FormData();
+      form.set('note', note);
+      if (file) form.set('file', file);
+      await api(
+        '/api/references/' + encodeURIComponent(item.id),
+        'PATCH',
+        form,
+      );
+      await refresh();
+      setFile(undefined);
+    });
+  };
+  return (
+    <div className="detail narrow">
+      <div className="detail-head">
+        <h2>{sourceTitle(item)}</h2>
+        <p className="meta">
+          {item.source === 'imessage' ? 'iMessage' : 'Web app'} ·{' '}
+          {shortDate(item.createdAt)} · {sourceStatus[item.status]}
+        </p>
+      </div>
+      {item.note && sourceTitle(item) !== item.note && (
+        <p className="prose">{item.note}</p>
+      )}
+      {url && (
+        <a
+          className="link"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {url}
+        </a>
+      )}
+      {item.attachmentId && (
+        <a
+          className="link"
+          href={'/api/media/' + encodeURIComponent(item.attachmentId)}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          View attachment
+        </a>
+      )}
+      {item.message && <p className="notice">{item.message}</p>}
+      {item.status === 'received' && !studio.worker.online && (
+        <p className="subtle">Waiting for the agent to connect.</p>
+      )}
+      {item.status === 'needs_source' && (
+        <form className="inset" onSubmit={upload}>
+          <h3>Add source material</h3>
+          <label className="field">
+            Direction
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
+          <label className="field">
+            Upload a video
+            <input
+              type="file"
+              accept=".mp4,.mov,.webm,.m4v,video/mp4,video/quicktime,video/webm,video/x-m4v"
+              onChange={(e) => setFile(e.target.files?.[0])}
+            />
+          </label>
+          <div className="form-actions">
+            <button
+              className="btn"
+              disabled={busy || (!file && (!note.trim() || item.note === note))}
+            >
+              Update reference
+            </button>
+          </div>
+        </form>
+      )}
+      {item.status === 'needs_review' && (
+        <section className="inset">
+          <h3>
+            {recommendedAccount
+              ? 'Suggested account'
+              : 'Suggested account profile'}
+          </h3>
+          {recommendation && (
+            <>
+              <strong>{recommendedAccount?.name || recommendation.name}</strong>
+              {proposed && (
+                <p className="meta">Suggested handle · @{proposed.handle}</p>
+              )}
+              <p className="subtle">{recommendation.reason}</p>
+            </>
+          )}
+          {recommendedAccount && (
+            <div>
+              <button
+                className="btn primary"
+                disabled={busy}
+                onClick={() => assign({ accountId: recommendedAccount.id })}
+              >
+                Use this account
+              </button>
+            </div>
+          )}
+          {!recommendedAccount && !newProfile && (
+            <div>
+              <button className="btn" onClick={() => setNewProfile(true)}>
+                {recommendation
+                  ? 'Review new profile'
+                  : 'Create account profile'}
+              </button>
+            </div>
+          )}
+          {newProfile && (
+            <BriefForm
+              initial={proposed}
+              suggested={Boolean(proposed)}
+              busy={busy}
+              action="Create profile and assign"
+              submit={(brief) => assign({ newAccount: brief })}
+              extra={(platform) => <CreateSocialAccount platform={platform} />}
+            />
+          )}
+        </section>
+      )}
+      {!item.accountId &&
+        item.status === 'needs_review' &&
+        studio.accounts.length > 0 && (
+          <div className="form">
+            <label className="field">
+              Choose an account
+              <select
+                value={override}
+                onChange={(e) => setOverride(e.target.value)}
+              >
+                <option value="">Select account</option>
+                {studio.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {platforms[a.platform]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div>
+              <button
+                className="btn"
+                disabled={!override || busy}
+                onClick={() => assign({ accountId: override })}
+              >
+                Assign account
+              </button>
+            </div>
+          </div>
+        )}
+      {item.accountId && (
+        <div className="detail-head">
+          <p className="meta">Assigned to {accountLabel(account)}</p>
+          {account && !account.canPublish && (
+            <div>
+              <button
+                className="quiet"
+                onClick={() => go('?account=' + encodeURIComponent(account.id))}
+              >
+                Open account profile
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {related.length > 0 && (
+        <div className="inset">
+          <h3>Drafts</h3>
+          {related.map((d) => (
+            <button
+              className="quiet"
+              key={d.id}
+              onClick={() => go('?draft=' + encodeURIComponent(d.id))}
+            >
+              {d.title || 'Open draft'}
+              <ArrowRight className="ico" />
+            </button>
+          ))}
+        </div>
+      )}
+      {!studio.accounts.length &&
+        !newProfile &&
+        item.status !== 'needs_review' && (
+          <div>
+            <button className="btn" onClick={() => go('?new=account')}>
+              <Plus className="ico" />
+              Add account profile
+            </button>
+          </div>
+        )}
+    </div>
+  );
+}

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+export REEL_CONFIG_DIR="${REEL_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/reel-studio}"
+action=${1:-help}
+usage() {
+  cat <<'HELP'
+operator setup                         Configure the studio, build, sign in to ChatGPT, and start
+operator configure [studio|ingress|linq|instagram]
+operator login | start | stop | status | logs
+HELP
+}
+case "$action" in
+  --help|-h|help) usage; exit ;;
+  configure) exec python3 configure.py "${2:-studio}" ;;
+  setup|login|start|stop|status|logs) ;;
+  *) usage; exit 2 ;;
+esac
+if ! docker info >/dev/null 2>&1; then
+  echo 'Start Docker and ensure your VM account can use it.' >&2; exit 1
+fi
+if [[ "$action" == setup && ! -f "$REEL_CONFIG_DIR/runner.env" ]]; then
+  python3 configure.py studio
+fi
+python3 configure.py ready
+RUNNER_PUBLIC_HOSTNAME=$(python3 configure.py hostname)
+export RUNNER_PUBLIC_HOSTNAME
+compose=(docker compose --env-file /dev/null --project-name reel-studio -f compose.yaml)
+if [[ -n "$RUNNER_PUBLIC_HOSTNAME" ]]; then compose+=(--profile ingress); fi
+signed_in() {
+  local status
+  status=$("${compose[@]}" run --rm --no-deps -T auth login status 2>&1) && [[ "$status" == *'using ChatGPT'* ]]
+}
+case "$action" in
+  setup|start|login)
+    "${compose[@]}" build
+    if [[ "$action" == login ]] || ! signed_in; then
+      echo 'Complete OpenAI device sign-in for the owner of this VM.'
+      "${compose[@]}" run --rm --no-deps auth login --device-auth
+      signed_in || { echo 'ChatGPT sign-in was not verified.' >&2; exit 1; }
+    fi
+    if [[ "$action" != login ]]; then "${compose[@]}" up -d --no-build; fi
+    if [[ -n "$RUNNER_PUBLIC_HOSTNAME" ]]; then
+      echo "Linq webhook: https://$RUNNER_PUBLIC_HOSTNAME/webhooks/linq?version=2026-02-03"
+      echo "Meta callback: https://$RUNNER_PUBLIC_HOSTNAME/connect/instagram/callback"
+    fi ;;
+  stop) "${compose[@]}" --profile ingress down ;;
+  status) "${compose[@]}" ps ;;
+  logs) "${compose[@]}" logs --tail 40 runner ;;
+esac

@@ -1,0 +1,401 @@
+'use client';
+import { useState, type FormEvent } from 'react';
+import { ArrowRight, Film, Download, Share2 } from 'lucide-react';
+import {
+  type Draft,
+  type Account,
+  type Studio,
+  api,
+  seconds,
+  draftStatus,
+  safeUrl,
+  accountLabel,
+} from './studio-model';
+import type { RunAction } from './forms';
+
+const initialEdits = (d: Draft) => ({
+  title: d.title || '',
+  caption: d.caption || '',
+  trimStart: String(d.trimStart || 0),
+  trimEnd: String(d.trimEnd || 0),
+});
+export function DraftEditor({
+  draft,
+  account,
+  worker,
+  busy,
+  run,
+  refresh,
+  go,
+}: {
+  draft: Draft;
+  account?: Account;
+  worker: Studio['worker'];
+  busy: boolean;
+  run: RunAction;
+  refresh: () => Promise<void>;
+  go: (query: string) => void;
+}) {
+  const [form, setForm] = useState(() => initialEdits(draft));
+  const [baseline, setBaseline] = useState(() => initialEdits(draft));
+  const [revision, setRevision] = useState(draft.revision);
+  const [confirm, setConfirm] = useState<{
+      revision: number;
+      targetHandle: string;
+      targetId?: string;
+    } | null>(null),
+    [feedback, setFeedback] = useState('');
+  const targetHandle = account?.handle.replace(/^@/, '').toLowerCase() || '';
+  const targetId =
+    account?.externalId ||
+    worker.publishingAccounts?.find(
+      (item) =>
+        item.platform === account?.platform &&
+        item.handle.replace(/^@/, '').toLowerCase() === targetHandle,
+    )?.externalId;
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline);
+  const current = draft.revision === revision;
+  const edits = (key: keyof typeof form, value: string) => {
+    setForm((s) => ({ ...s, [key]: value }));
+    setConfirm(null);
+    setFeedback('');
+  };
+  const duration = Number(draft.sourceDuration) || 0;
+  const head = Number(form.trimStart),
+    tail = Number(form.trimEnd);
+  const issues =
+    head < 0 || tail < 0 || !Number.isFinite(head + tail)
+      ? 'Trim values must be positive or zero.'
+      : duration && head + tail > duration - 1
+        ? 'Leave at least one second of video after trimming.'
+        : '';
+  const editable = draft.canEdit ?? draft.status === 'ready';
+  const playable = !!draft.mediaId;
+  const approvedRender =
+    playable &&
+    (draft.status === 'ready' ||
+      (draft.status === 'publish_failed' && draft.canRetryPublish === true));
+  const mediaUrl = draft.mediaId
+    ? '/api/media/' + encodeURIComponent(draft.mediaId)
+    : '';
+  const postUrl = safeUrl(draft.postUrl);
+  function resetToServer() {
+    const next = initialEdits(draft);
+    setForm(next);
+    setBaseline(next);
+    setRevision(draft.revision);
+    setConfirm(null);
+  }
+  // A worker may update a render while someone types. Edited fields keep their snapshot until saved or reloaded.
+  if (!current && !dirty) resetToServer();
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      await api('/api/drafts/' + encodeURIComponent(draft.id), 'PATCH', {
+        title: form.title.trim(),
+        caption: form.caption,
+        trimStart: head,
+        trimEnd: tail,
+        revision,
+      });
+      setBaseline(form);
+      await refresh();
+      setFeedback('Changes saved.');
+    });
+  };
+  const retry = () =>
+    void run(async () => {
+      await api(
+        '/api/drafts/' + encodeURIComponent(draft.id) + '/retry',
+        'POST',
+        { revision: draft.revision },
+      );
+      await refresh();
+    });
+  const publish = () =>
+    void run(async () => {
+      if (!confirm) return;
+      await api(
+        '/api/drafts/' + encodeURIComponent(draft.id) + '/publish',
+        'POST',
+        confirm,
+      );
+      setConfirm(null);
+      setFeedback('Publishing requested.');
+      await refresh();
+    });
+  const share = () =>
+    void run(async () => {
+      const response = await fetch(mediaUrl, { credentials: 'same-origin' });
+      if (!response.ok)
+        throw new Error('Could not load the rendered file for sharing.');
+      const file = new File(
+        [await response.blob()],
+        (draft.title || 'draft') + '.mp4',
+        { type: 'video/mp4' },
+      );
+      const payload = {
+        files: [file],
+        title: draft.title,
+        text: draft.caption,
+      };
+      if (!navigator.canShare?.({ files: [file] })) {
+        setFeedback(
+          'File sharing is unavailable in this browser. Download the MP4 to share it.',
+        );
+        return;
+      }
+      try {
+        await navigator.share(payload);
+        setFeedback('Shared with your device.');
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError'))
+          throw error;
+      }
+    });
+  return (
+    <div className="editor">
+      <div className="preview">
+        <div className="preview-box">
+          {playable ? (
+            <video
+              key={mediaUrl}
+              controls
+              playsInline
+              preload="metadata"
+              src={mediaUrl}
+              aria-label={'Preview of ' + draft.title}
+            />
+          ) : (
+            <div className="preview-empty">
+              <Film className="ico" />
+              <span>
+                {draft.status === 'failed'
+                  ? 'Preview unavailable'
+                  : 'Awaiting first render'}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="edit-fields">
+        <div className="detail-head">
+          <h2>{draft.title || 'Untitled draft'}</h2>
+          <p className="meta">
+            {accountLabel(account)} · {draftStatus[draft.status]}
+            {draft.duration ? ' · ' + seconds(draft.duration) : ''}
+          </p>
+        </div>
+        {draft.message && <p className="notice">{draft.message}</p>}
+        {(draft.status === 'queued' || draft.status === 'rendering') && (
+          <p className="subtle">
+            {draft.status === 'rendering'
+              ? 'Your agent is rendering this cut.'
+              : worker.online
+                ? 'Waiting for the agent to render this cut.'
+                : 'Render queued. Connect your agent to continue.'}
+          </p>
+        )}
+        {draft.status === 'failed' && (
+          <div>
+            <button
+              type="button"
+              className="btn"
+              onClick={retry}
+              disabled={busy}
+            >
+              Retry render
+            </button>
+          </div>
+        )}
+        {editable && (
+          <form className="form" onSubmit={save}>
+            <label className="field">
+              Opening title
+              <input
+                value={form.title}
+                required
+                maxLength={120}
+                onChange={(e) => edits('title', e.target.value)}
+              />
+            </label>
+            <div className="pair">
+              <label className="field">
+                Trim from start (s)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  max={duration || undefined}
+                  value={form.trimStart}
+                  onChange={(e) => edits('trimStart', e.target.value)}
+                />
+              </label>
+              <label className="field">
+                Trim from end (s)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  max={duration || undefined}
+                  value={form.trimEnd}
+                  onChange={(e) => edits('trimEnd', e.target.value)}
+                />
+              </label>
+            </div>
+            {duration > 0 && (
+              <p className="subtle">
+                Source {seconds(duration)} · After trimming{' '}
+                {seconds(Math.max(0, duration - head - tail))}
+              </p>
+            )}
+            <label className="field">
+              Post caption
+              <textarea
+                rows={3}
+                maxLength={2200}
+                value={form.caption}
+                onChange={(e) => edits('caption', e.target.value)}
+              />
+            </label>
+            {issues && (
+              <p role="alert" className="subtle">
+                {issues}
+              </p>
+            )}
+            {!current && dirty && (
+              <p role="alert" className="subtle">
+                This draft changed in another session.{' '}
+                <button className="quiet" type="button" onClick={resetToServer}>
+                  Reload saved version
+                </button>
+              </p>
+            )}
+            <div className="form-actions">
+              <button
+                className="btn"
+                disabled={!dirty || !current || busy || !!issues}
+              >
+                Save edits
+              </button>
+            </div>
+          </form>
+        )}
+        {draft.status === 'published' && (
+          <div className="review-note">
+            <strong>Published to {accountLabel(account)}</strong>
+            {postUrl && (
+              <a
+                className="link"
+                href={postUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View post
+              </a>
+            )}
+          </div>
+        )}
+        {draft.status === 'publishing' && (
+          <p className="subtle">
+            Waiting for the platform to confirm publication.
+          </p>
+        )}
+        {approvedRender && account?.canPublish && !confirm && (
+          <div>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy || dirty || !current}
+              onClick={() =>
+                setConfirm({ revision: draft.revision, targetHandle, targetId })
+              }
+            >
+              Review post <ArrowRight className="ico" />
+            </button>
+          </div>
+        )}
+        {confirm && (
+          <div className="inset">
+            <h3>Publish this cut?</h3>
+            <p>@{confirm.targetHandle} · Instagram</p>
+            {draft.caption && <p className="subtle prose">{draft.caption}</p>}
+            <div className="form-actions">
+              <button
+                className="btn primary"
+                onClick={publish}
+                disabled={
+                  busy ||
+                  dirty ||
+                  !approvedRender ||
+                  !account?.canPublish ||
+                  confirm.revision !== draft.revision ||
+                  confirm.targetHandle !== targetHandle ||
+                  confirm.targetId !== targetId
+                }
+              >
+                Post now
+              </button>
+              <button className="btn" onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+        {playable && (
+          <div className="review-note">
+            {!account?.canPublish && (
+              <p className="subtle">
+                Direct publishing is not connected. Download the video to post
+                it yourself.
+              </p>
+            )}
+            {dirty && (
+              <p className="subtle">
+                The download contains the last rendered version.
+              </p>
+            )}
+            <div className="form-actions">
+              <a
+                className="btn"
+                download={(draft.title || 'video') + '.mp4'}
+                href={mediaUrl}
+              >
+                <Download className="ico" />
+                Download MP4
+              </a>
+              {typeof navigator !== 'undefined' &&
+                typeof navigator.share === 'function' && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={share}
+                    disabled={busy}
+                  >
+                    <Share2 className="ico" />
+                    Share file
+                  </button>
+                )}
+            </div>
+          </div>
+        )}
+        {feedback && (
+          <p role="status" className="subtle">
+            {feedback}
+          </p>
+        )}
+        {draft.refId && (
+          <div>
+            <button
+              className="quiet"
+              onClick={() => go('?ref=' + encodeURIComponent(draft.refId))}
+            >
+              View reference
+              <ArrowRight className="ico" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

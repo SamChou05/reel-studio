@@ -1,0 +1,69 @@
+name: reel-studio
+services:
+  runner:
+    image: reel-studio-personal-runner:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file:
+      - path: ${REEL_CONFIG_DIR:?Use the operator script}/runner.env
+        format: raw
+    environment:
+      RUNNER_HOST: "0.0.0.0"
+      RUNNER_PORT: "8788"
+    volumes:
+      - runner-home:/home/node
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=1g
+    stop_grace_period: 5m
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  auth:
+    profiles: [auth]
+    image: reel-studio-personal-runner:local
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - runner-home:/home/node
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=64m
+    entrypoint: ["codex"]
+
+  proxy:
+    profiles: [ingress]
+    build:
+      context: .
+      dockerfile: Proxy.Dockerfile
+    environment:
+      RUNNER_PUBLIC_HOSTNAME: ${RUNNER_PUBLIC_HOSTNAME:-localhost}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - certificates:/data
+      - proxy-config:/config
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=32m
+    depends_on: [runner]
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"
+volumes:
+  runner-home:
+  certificates:
+  proxy-config:
