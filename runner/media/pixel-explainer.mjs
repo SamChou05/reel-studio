@@ -1,7 +1,8 @@
 // The working diagrams are drawn on a 160-pixel-wide instrument plate.
 // Integer pixels keep moving parts, annotations and edges coherent on playback.
+import { prepareGpuSequence } from './editor-cues.mjs';
 import { createCanvas } from '@napi-rs/canvas';
-import { createPixelMotion } from './pixel-motion.mjs';
+import { createPixelMotion, createPictureTiming, emphasizePicture } from './pixel-motion.mjs';
 
 const W = 160,
   H = 148,
@@ -687,7 +688,7 @@ function gpuDispatch(c, motion, travel, time) {
   }
   const shot = Math.min(3, fired.length - 1);
   const age = motion.frame - fired.at(-1).frame;
-  const span = launches[shot + 1] ? launches[shot + 1].frame - fired.at(-1).frame : 29;
+  const span = launches[shot + 1] ? launches[shot + 1].frame - fired.at(-1).frame : motion.trackEndFrame ? motion.trackEndFrame - fired.at(-1).frame : 29;
   const t = clamp(age / Math.max(3, span));
   // A slightly eased tracking move. Each cut maintains left-to-right screen direction.
   const move = 0.5 * t + 0.5 * ease(t);
@@ -698,7 +699,7 @@ function gpuDispatch(c, motion, travel, time) {
   ctx.drawImage(world.base, 0, 0);
   for (let row = 0; row < 4; row++) {
     const y = 37 + row * 35,
-      calculated = packetX >= 221;
+      calculated = motion.trackEndFrame ? shot >= 2 : packetX >= 221;
     diePayload(ctx, packetX, y, calculated ? 2 * (row + 1) + 1 : row + 1, calculated);
     if (packetX >= 388) text(ctx, String(2 * (row + 1) + 1), 408, y - 3, silicon.gold);
   }
@@ -1258,9 +1259,11 @@ export function scorePlateBackground(scene) {
   return '#0d2941';
 }
 export function createPixelPlate(plan, drawMark) {
+  plan = prepareGpuSequence(plan);
   const plateCanvas = createCanvas(W, H),
     ctx = plateCanvas.getContext('2d');
   const choreography = plan.visualMode === 'pixel-score' ? createPixelMotion(plan) : null;
+  const pictureTiming = createPictureTiming(plan);
   const starts = [];
   let elapsed = 0;
   for (const s of plan.scenes) {
@@ -1268,8 +1271,13 @@ export function createPixelPlate(plan, drawMark) {
     elapsed += s.duration || 0;
   }
   return (output, scene, index, progress, local, time, frame, sourceTime = starts[index] + local) => {
-    const view = scene.presentation;
+    const view = plan.gpuSequence ? plan.scenes[index].presentation : scene.presentation;
     // Physical close-ups may crop the casing. Numeric operands in a logic diagram must remain in frame.
+    const timing = pictureTiming?.(index, sourceTime - starts[index]);
+    if (timing) {
+      progress = timing.progress;
+      time = timing.pumpTime ?? timing.time;
+    }
     const physical = ['package', 'cutaway'].includes(view?.view) || plan.diagram === 'peristaltic-pump';
     const zoom = frame ? Math.min(frame.zoom, physical ? 1.42 : 1.025) : 1;
     const viewport = {
@@ -1306,7 +1314,8 @@ export function createPixelPlate(plan, drawMark) {
       else if (pose === 'one-lane') gpuSingleLane(ctx, p, motion);
       else if (pose === 'lanes' || pose === 'outputs') gpuLanes(ctx, pose === 'lanes' ? 2 : 3, p, motion);
       else if (pose === 'payoff') {
-        gpuPixels(ctx, p, motion);
+        if (plan.gpuSequence?.combinedPayoff === index) gpuLanes(ctx, 3, p, motion);
+        else gpuPixels(ctx, p, motion);
         const reveal = motion.named(['pixel-reveal', 'result-reveal']).at(-1);
         const age = reveal ? motion.frame - reveal.frame : -1;
         // First register the four values. Then apply the same mapping across the complete sprite.
@@ -1339,8 +1348,9 @@ export function createPixelPlate(plan, drawMark) {
     } else if (plan.diagram === 'cpu-instruction') {
       if (stage === 0) cpuPackage(ctx, p);
       else cpuPath(ctx, stage, p);
-    } else general(ctx, scene, local, p, drawMark);
+    } else general(ctx, scene, timing?.local ?? local, p, drawMark);
     output.save();
+    emphasizePicture(output, timing?.accent, frame ? frame.x + frame.width / 2 : 360, frame ? frame.y + frame.width * H / W / 2 : 588);
     output.imageSmoothingEnabled = false;
     if (frame) {
       output.drawImage(

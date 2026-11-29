@@ -31,11 +31,19 @@ export function selectSound(plan) {
   else if (music && !speech) mode = 'score';
   else if (effects && !speech) mode = 'effects';
   else if (speech && mode !== 'quiet') mode = 'narration';
+  const preference = ['quiet', 'narration', 'score'].includes(plan.soundPreference)
+    ? plan.soundPreference
+    : null;
+  if (preference) mode = preference;
   if (requested === 'on') mode = 'narration';
   if (requested === 'off' && mode === 'narration') mode = effects ? 'effects' : 'score';
   return {
     mode,
-    score: mode !== 'quiet' && mode !== 'effects' && !silent && (music || !(effects && mode === 'narration')),
+    score:
+      mode !== 'quiet' &&
+      mode !== 'effects' &&
+      preference !== 'quiet' &&
+      (preference === 'score' || (!silent && (music || !(effects && mode === 'narration')))),
     musicOnly: music && !effects && !speech,
     effects,
     events
@@ -48,14 +56,16 @@ export function designSound(plan) {
   const total = plan.scenes.reduce((sum, s) => sum + s.duration, 0);
   function add(at, kind, length, gain, pitch) {
     if (at < 0 || at >= total || !Number.isFinite(at)) return;
-    cues.push({
+    const cue = {
       at,
       kind,
       length: Math.min(length, total - at),
       gain,
       pitch,
       seed: 1 + (cues.length + 1) * 8191
-    });
+    };
+    cues.push(cue);
+    return cue;
   }
   const gpu = plan.diagram === 'gpu-parallel-lanes',
     cpu = plan.diagram === 'cpu-instruction';
@@ -76,14 +86,18 @@ export function designSound(plan) {
       decode: ['contact', 0.09, 0.34, 535],
       'register-read': ['latch', 0.1, 0.38, 490],
       writeback: ['ring', 0.13, 0.42, 659.26],
-      'result-reveal': ['ring', 0.3, 0.46, 659.26]
+      'result-reveal': ['ring', 0.3, 0.46, 659.26],
+      'roller-pinch': ['roller', 0.09, 0.24, 137],
+      'shot-emphasis': ['soft-tap', 0.063, 0.12, 362]
     };
     for (const cue of sheet.cues) {
-      const [kind, length, gain, pitch] = specs[cue.event];
-      // The key pose and first audio sample share this exact full-length PTS.
-      const semitone = [0, 5, 7, 12][cue.index % 4];
-      add(cue.at, kind, length, gain * strength, pitch * 2 ** (semitone / 12));
-      Object.assign(cues.at(-1), { event: cue.event, index: cue.index, frame: cue.frame });
+      const spec = specs[cue.event];
+      if (!spec) continue;
+      const [kind, length, gain, pitch] = spec;
+      // Compression and editorial taps keep a fixed timbre. The pitched rise belongs to chip work.
+      const semitone = kind === 'roller' || kind === 'soft-tap' ? 0 : [0, 5, 7, 12][cue.index % 4];
+      const soundCue = add(cue.at, kind, length, gain * strength, pitch * 2 ** (semitone / 12));
+      if (soundCue) Object.assign(soundCue, { event: cue.event, index: cue.index, frame: cue.frame });
     }
     return { mode, score, cues };
   }
@@ -185,7 +199,12 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
         tail = Math.min(1, (length - i) / (0.008 * sampleRate));
       let s;
       if (cue.kind === 'air') s = smoothed * Math.sin((Math.PI * i) / length) * 1.6;
-      else if (cue.kind === 'motor')
+      else if (cue.kind === 'roller') {
+        // A damped, low contact as a soft tube compresses against its track.
+        s = Math.exp(-t * 48) * (0.79 * Math.sin(phase) + 0.21 * smoothed);
+      } else if (cue.kind === 'soft-tap') {
+        s = Math.exp(-t * 73) * (0.41 * Math.sin(phase) + 0.33 * smoothed);
+      } else if (cue.kind === 'motor')
         s =
           (0.45 * Math.sin(phase + 0.31 * Math.sin(phase * 2.1)) +
             0.19 * Math.sin(phase * 3) +
@@ -207,7 +226,10 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
 export function renderMusicBed(plan, sampleRate, start, frames, side) {
   const evidence = plan.formatMapping?.audioEvidence;
   const measuredMusic = evidence?.status === 'analyzed' && evidence.events?.some(isMusic);
-  if (!measuredMusic && plan.audioMode !== 'score') return null;
-  if (['silent', 'no_track'].includes(evidence?.status)) return null;
+  if (plan.soundPreference && !selectSound(plan).score) return null;
+  if (plan.soundPreference !== 'score') {
+    if (!measuredMusic && plan.audioMode !== 'score') return null;
+    if (['silent', 'no_track'].includes(evidence?.status)) return null;
+  }
   return originalInstrumental(plan, sampleRate, start, frames, side);
 }

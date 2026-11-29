@@ -170,3 +170,60 @@ test('an instrumental reference with sparse detected attacks keeps drums, harmon
   assert.deepEqual(part, full.slice(7 * rate, 8 * rate));
   assert.deepEqual(partSide, fullSide.slice(7 * rate, 8 * rate));
 });
+
+test('account sound preferences override classified reference audio; explicit voice requests keep priority', () => {
+  const silent = plan('cpu-instruction', 'silent');
+  const musical = plan('gpu-parallel-lanes');
+  musical.formatMapping.audioEvidence.events = [{ start: 0, end: 4, label: 'Music', confidence: 1 }];
+  assert.equal(designSound({ ...musical, soundPreference: 'quiet' }).mode, 'quiet');
+  assert.equal(renderMusicBed({ ...musical, soundPreference: 'quiet' }, 8000, 0, 8000), null);
+  assert.equal(designSound({ ...musical, soundPreference: 'narration' }).mode, 'narration');
+  assert.equal(designSound({ ...musical, soundPreference: 'score', voiceover: 'on' }).mode, 'narration');
+  assert.equal(designSound({ ...musical, soundPreference: 'quiet', voiceover: 'on' }).score, false);
+  assert.notEqual(
+    designSound({ ...musical, soundPreference: 'narration', voiceover: 'off' }).mode,
+    'narration'
+  );
+  for (const source of [
+    silent,
+    { format: 'animated-illustration', title: 'Water', scenes: [{ duration: 2 }] }
+  ]) {
+    const forced = { ...source, soundPreference: 'score' };
+    assert.equal(designSound(forced).mode, 'score');
+    assert.equal(designSound(forced).score, true);
+    assert.ok(renderMusicBed(forced, 8000, 0, 8000)?.some((sample) => Math.abs(sample) > 0.03));
+  }
+});
+test('pump contacts and generic shot accents use fixed, restrained timbres at their visible timestamps', async () => {
+  const { createCueSheet } = await import('./editor-cues.mjs');
+  const { mixOriginalCues } = await import('./sound-design.mjs');
+  for (const [diagram, event, kind] of [
+    ['peristaltic-pump', 'roller-pinch', 'roller'],
+    ['original', 'shot-emphasis', 'soft-tap']
+  ]) {
+    const p = {
+      diagram,
+      format: 'pixel-explainer',
+      visualMode: 'pixel-score',
+      motionArc: 'accelerating',
+      audioMode: 'score',
+      scenes: Array.from({ length: 3 }, () => ({ duration: 1.5 }))
+    };
+    const picture = createCueSheet(p).cues.filter((c) => c.event === event);
+    const cues = designSound(p).cues.filter((c) => c.event === event);
+    assert.ok(cues.length >= 2);
+    assert.deepEqual(
+      cues.map((c) => c.at),
+      picture.map((c) => c.at)
+    );
+    assert.ok(cues.every((c) => c.kind === kind && c.pitch === cues[0].pitch && c.gain <= 0.24));
+    const rate = 8000,
+      signal = mixOriginalCues([cues[0]], rate, 0, rate * 4),
+      start = Math.round(cues[0].at * rate);
+    assert.equal(
+      signal.slice(0, start).some((v) => v !== 0),
+      false
+    );
+    assert.ok(signal.slice(start, start + 320).some((v) => Math.abs(v) > 0.012));
+  }
+});

@@ -512,9 +512,10 @@ test('render reuses measured reference evidence across variants without download
         assert.equal(p.reference.formatBlueprint, blueprint);
         assert.equal(p.reference.timeline, timeline);
         assert.equal(p.direction, direction);
-        assert.match(p.note, /Cut on the musical accents/);
+        assert.match(p.revisionDirection, /Cut on the musical accents/);
         return {
           duration: 8,
+          motionArc: 'accelerating',
           diagram: 'cpu-instruction',
           format: 'pixel-explainer',
           scenes: [{ duration: 3 }, { duration: 3 }, { duration: 2 }],

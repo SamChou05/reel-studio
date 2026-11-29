@@ -1,3 +1,5 @@
+import { prepareGpuSequence } from './editor-cues.mjs';
+import { createPictureTiming, emphasizePicture } from './pixel-motion.mjs';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -205,7 +207,7 @@ function paintPixel(ctx, plan, scene, index, progress, local, time, openingTitle
   }
   ctx.restore();
 }
-function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage) {
+function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage, pictureTiming) {
   if (stage) {
     const scene = plan.scenes[index];
     stage(ctx, scene, index, bounded(local / scene.duration, 0, 1), local, time, titleEdit);
@@ -253,7 +255,9 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, sta
     const scale = (width / 654) * zoom;
     ctx.scale(scale, scale);
     ctx.translate(-W / 2 + (0.5 - frame.focusX) * 130, -H * 0.397 + (0.5 - frame.focusY) * 100);
-    illustration(ctx, scene, local, p);
+    const timing = pictureTiming?.(index, local);
+    emphasizePicture(ctx, timing?.accent, W / 2, H * 0.397);
+    illustration(ctx, scene, timing?.local ?? local, timing?.progress ?? p);
     ctx.restore();
   }
   if (hasCopy) {
@@ -321,10 +325,10 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, sta
   }
   ctx.restore();
 }
-function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate, stage) {
+function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate, stage, pictureTiming) {
   const v = plan.scenes[index].presentation;
   if (index === 0 || v.reveal === 'cut' || local >= v.transitionSeconds) {
-    translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage);
+    translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage, pictureTiming);
     return;
   }
   const previous = plan.scenes[index - 1];
@@ -336,7 +340,8 @@ function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate, st
     time - local - 1 / FPS,
     titleEdit,
     drawPlate,
-    stage
+    stage,
+    pictureTiming
   );
   const entering = smooth(local / Math.max(0.01, v.transitionSeconds));
   ctx.save();
@@ -353,11 +358,11 @@ function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate, st
       ctx.translate(-W / 2, -H / 2);
     }
   }
-  translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage);
+  translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage, pictureTiming);
   ctx.restore();
 }
 
-function paint(ctx, plan, time, openingTitle, drawPlate, stage) {
+function paint(ctx, plan, time, openingTitle, drawPlate, stage, pictureTiming) {
   let index = 0,
     local = time;
   while (index < plan.scenes.length - 1 && local >= plan.scenes[index].duration) {
@@ -369,7 +374,7 @@ function paint(ctx, plan, time, openingTitle, drawPlate, stage) {
     background = validColor(scene.color) ? scene.color : '#17222a',
     foreground = ink(background);
   if (scene.presentation && plan.formatMapping) {
-    paintTranslated(ctx, plan, index, local, time, openingTitle, drawPlate, stage);
+    paintTranslated(ctx, plan, index, local, time, openingTitle, drawPlate, stage, pictureTiming);
     return;
   }
   if (stage) {
@@ -382,7 +387,11 @@ function paint(ctx, plan, time, openingTitle, drawPlate, stage) {
   }
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, W, H);
-  illustration(ctx, scene, local, progress);
+  const timing = pictureTiming?.(index, local);
+  ctx.save();
+  emphasizePicture(ctx, timing?.accent, W / 2, H / 2);
+  illustration(ctx, scene, timing?.local ?? local, timing?.progress ?? progress);
+  ctx.restore();
   ctx.save();
   ctx.textBaseline = 'top';
   ctx.fillStyle = foreground;
@@ -564,6 +573,7 @@ export async function renderDraft({
   ) {
     throw new MediaError('plan_invalid', 'A valid illustrated scene plan is required to render.');
   }
+  plan = prepareGpuSequence(plan);
   const full = plan.scenes.reduce((n, s) => n + Number(s.duration), 0);
   trimStart = Number(trimStart);
   trimEnd = Number(trimEnd);
@@ -601,10 +611,20 @@ export async function renderDraft({
     const pixelScore = plan.visualMode === 'pixel-score';
     const drawPlate = pixelScore || plan.format === 'pixel-explainer' ? createPixelPlate(plan, fillMark) : null;
     const artwork = pixelScore ? null : visualAssets ?? (await loadArtDirection(plan, workDir));
-    const stage =
+    const pictureTiming = createPictureTiming(plan);
+    const baseStage =
       !pixelScore && (artwork || (plan.format === 'pixel-explainer' && plan.formatMapping))
         ? createCutawayStage(plan, artwork, drawPlate)
         : null;
+    // Keep the selected artwork and camera; only their movement and accent follow the account clock.
+    const stage = baseStage && pictureTiming ? (out, scene, index, p, local, time, title) => {
+      const timing = pictureTiming(index, local);
+      out.save();
+      const drawsOwnPlate = !artwork && drawPlate && !['cpu-instruction', 'gpu-parallel-lanes'].includes(plan.diagram);
+      if (!drawsOwnPlate) emphasizePicture(out, timing.accent, W / 2, H / 2);
+      baseStage(out, scene, index, timing.progress, local, timing.time, title);
+      out.restore();
+    } : baseStage;
     const temporary = path.join(temp, 'draft.mp4');
     const args = [
       '-hide_banner',
@@ -671,7 +691,8 @@ export async function renderDraft({
         i / FPS + trimStart,
         typeof overlayTitle === 'string' ? overlayTitle.slice(0, 110) : undefined,
         drawPlate,
-        stage
+        stage,
+        pictureTiming
       );
       const rgba = canvas.data();
       // Waiting for the write callback also keeps the canvas pixel view stable.

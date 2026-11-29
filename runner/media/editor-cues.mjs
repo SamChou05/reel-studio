@@ -40,7 +40,69 @@ function actions(view, i, n, duration) {
   return [];
 }
 
+// Preserve the reference shot lengths. Across adjacent shots in the middle of a full GPU
+// explainer, follow the same packet rather than restarting a one-lane illustration on each cut.
+export function prepareGpuSequence(plan) {
+  if (plan?.gpuSequence || plan?.diagram !== 'gpu-parallel-lanes' || plan.visualMode !== 'pixel-score' ||
+      plan.motionArc !== 'accelerating' || plan.scenes?.length < 5 || !plan.scenes?.every(s => s.presentation)) return plan;
+  const edges = [0];
+  for (const s of plan.scenes) edges.push(edges.at(-1) + s.duration);
+  const duration = edges.at(-1);
+  if (duration < 12) return plan;
+  const nearest = fraction => edges.reduce((best, t, i) =>
+    Math.abs(t - fraction * duration) < Math.abs(edges[best] - fraction * duration) ? i : best, 0);
+  const first = Math.max(1, nearest(0.28));
+  const end = Math.min(plan.scenes.length - 2, Math.max(first + 1, nearest(0.57)));
+  if (end <= first) return plan;
+  const views = plan.scenes.map(s => s.presentation.view);
+  const needsTrack = end !== first + 1 || views[first] !== 'dispatch';
+  const payoff = views.lastIndexOf('payoff');
+  const combined = payoff > end && !views.slice(end, payoff).includes('outputs');
+  if (!needsTrack && !combined) return plan;
+  const track = {first, end, start: edges[first], finish: edges[end]};
+  const scenes = plan.scenes.map((scene, i) => {
+    let view = views[i];
+    if (i >= first && i < end) view = 'dispatch';
+    if (i === end && view !== 'outputs' && view !== 'payoff') view = 'lanes';
+    if (combined && i === payoff - 1) view = 'lanes';
+    const following = i >= first && i < end;
+    if (!following && view === views[i]) return scene;
+    return {...scene, presentation:{...scene.presentation, view,
+      ...(following ? {readouts: [], overlay: 'none', labels: 'none', reveal: 'cut', backdrop: 'plain'} : {})}};
+  });
+  return {...plan, scenes, gpuSequence: {track, combinedPayoff: combined ? payoff : null}};
+}
+
+export function usesPacing(plan) {
+  return plan.motionArc === 'steady' || plan.motionArc === 'accelerating';
+}
+
+export function chipChoreography(plan) {
+  return plan.visualMode === 'pixel-score' && ['gpu-parallel-lanes', 'cpu-instruction'].includes(plan.diagram)
+    && plan.scenes.some(s => actions(s.presentation?.view, 0, 2, s.duration).length);
+}
+
+// A generated illustration has no guaranteed roller geometry. Only the procedural diagram
+// can promise a physical pinch at a specific angle; elsewhere the shared accent is a camera pose.
+export function proceduralPump(plan) {
+  return plan.diagram === 'peristaltic-pump' && (!plan.artDirection || plan.visualMode === 'pixel-score');
+}
+
+// Interpolate the quantized grid, so an event exactly on a video frame has an exact musical phase.
+export function musicalStep(clock, frame) {
+  const grid = clock.stepFrames;
+  let low = 0, high = grid.length - 1;
+  while (high - low > 1) {
+    const mid = (low + high) >>> 1;
+    if (grid[mid] <= frame) low = mid;
+    else high = mid;
+  }
+  return low + Math.max(0, Math.min(1, (frame - grid[low]) / (grid[high] - grid[low] || 1)));
+}
+
 const labels = {
+  'roller-pinch': 'Roller pinches the tube',
+  'shot-emphasis': 'Accent the shot',
   hook: 'Spot the chip',
   'cooler-unlatch': 'Release the latch',
   'cooler-lift': 'Lift the cooler',
@@ -58,6 +120,7 @@ const labels = {
 };
 
 export function createCueSheet(plan) {
+  plan = prepareGpuSequence(plan);
   const source = plan.formatMapping?.audioEvidence?.musicProfile;
   const duration = plan.scenes.reduce((total, s) => total + s.duration, 0);
   if (!Number.isFinite(duration) || duration <= 0) {
@@ -77,7 +140,9 @@ export function createCueSheet(plan) {
     plan.visualMode || '',
     plan.motionArc || '',
     tempo,
-    plan.scenes.map((s) => [s.duration, s.presentation?.view || ''])
+    plan.scenes.map((s) => [s.duration, s.presentation?.view || '']),
+    ...(usesPacing(plan) && !chipChoreography(plan) ? ['paced-picture', proceduralPump(plan)] : []),
+    ...(plan.gpuSequence ? ['continuous-gpu-track', plan.gpuSequence] : [])
   ]);
   const stored = plan.editorCues;
   if (
@@ -91,7 +156,9 @@ export function createCueSheet(plan) {
   )
     return stored;
   const clock = transport(duration, tempo, plan.motionArc === 'steady');
-  const mapped = (cpu || plan.diagram === 'gpu-parallel-lanes') && plan.visualMode === 'pixel-score';
+  const mapped = chipChoreography(plan);
+  const paced = !mapped && usesPacing(plan);
+  const pump = paced && proceduralPump(plan);
   const scenes = [],
     cues = [];
   let start = 0;
@@ -100,7 +167,47 @@ export function createCueSheet(plan) {
     const startFrame = Math.ceil(start * VIDEO_FPS - 1e-7),
       endFrame = Math.ceil(end * VIDEO_FPS - 1e-7);
     const row = { index: i, startFrame, endFrame, cues: [] };
-    const recipe = mapped ? actions(scene.presentation?.view, i, plan.scenes.length, scene.duration) : [];
+    let recipe = mapped ? actions(scene.presentation?.view, i, plan.scenes.length, scene.duration)
+      : paced && !pump ? [{event: 'shot-emphasis', position: 0.36, index: 0}] : [];
+    const track = plan.gpuSequence?.track;
+    if (track && i >= track.first && i < track.end) {
+      // Select all four contacts on the full transport before assigning them to a shot.
+      // They retain the same packet and index after a model-authored shot boundary.
+      const positions = [0.04, 0.34, 0.59, 0.82];
+      const contacts = positions.map((fraction, index) => {
+        const target = (track.start + fraction * (track.finish - track.start)) * VIDEO_FPS;
+        const tick = clock.stepFrames.reduce((best, f, tick) =>
+          tick % 2 === 0 && f >= track.start * VIDEO_FPS && f < track.finish * VIDEO_FPS &&
+          (best < 0 || Math.abs(f - target) < Math.abs(clock.stepFrames[best] - target)) ? tick : best, -1);
+        return {index, tick, frame: clock.stepFrames[tick]};
+      });
+      recipe = [];
+      for (const {index, tick, frame} of contacts) {
+        if (frame < startFrame || frame >= endFrame || tick < 0) continue;
+        const cue = {sceneIndex:i, event:'packet-launch', index, tick, frame, at:frame/VIDEO_FPS,
+          label: ['Launch the input', 'Pass the input gate', 'Reach the compute unit', 'Reveal the parallel lanes'][index],
+          anticipationFrame:Math.max(startFrame, frame-3)};
+        row.cues.push(cue); cues.push(cue);
+      }
+    }
+    if (i === plan.gpuSequence?.combinedPayoff) {
+      recipe = [0.05, 0.16, 0.25, 0.34].map((position,index) => ({event:'output-write', index, position}));
+      recipe.push({event:'pixel-reveal', index:0, position:0.63});
+    }
+    if (track && i === track.end && scene.presentation.view === 'lanes') {
+      recipe = [{ event: 'compute', index: 0, position: 0.19 }];
+    }
+    if (pump) {
+      // Three equally spaced rollers. Every half bar a roller reaches the crown of the track.
+      for (let tick = 0; tick < clock.stepFrames.length; tick += 8) {
+        const frame = clock.stepFrames[tick];
+        if (frame < startFrame || frame >= endFrame) continue;
+        const event = 'roller-pinch';
+        const cue = { sceneIndex: i, event, index: tick / 8, frame, at: frame / VIDEO_FPS,
+          label: labels[event], tick, anticipationFrame: Math.max(startFrame, frame - 2) };
+        row.cues.push(cue); cues.push(cue);
+      }
+    }
     const quantum = start < duration * 0.28 ? 4 : start < duration * 0.65 ? 2 : 1;
     let minimum = startFrame + (endFrame - startFrame > 8 ? 2 : 0);
     for (const [j, entry] of recipe.entries()) {

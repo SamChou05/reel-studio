@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createCanvas } from '@napi-rs/canvas';
-import { createCueSheet, VIDEO_FPS } from './editor-cues.mjs';
+import { createPictureTiming } from './pixel-motion.mjs';
+import { prepareGpuSequence, createCueSheet, VIDEO_FPS } from './editor-cues.mjs';
 import { createPixelPlate } from './pixel-explainer.mjs';
 import { command, ffmpeg } from './process.mjs';
 import { renderDraft } from './renderer.mjs';
@@ -112,6 +113,35 @@ test('tracking the input through a chip moves its full die geometry at each came
   }
 });
 
+test('irregular adjacent trace shots keep the same die, simultaneous compute, and four separate writes', () => {
+  const views = ['package','cutaway','cutaway','one-lane','one-lane','lanes','memory','lanes','payoff'];
+  const durations = [1,2.5,4.5,4,4,4,2.5,3,2.625];
+  const {plan,sheet,paint} = fixture(views, {scenes: views.map((v,i) => scene(v,durations[i]))});
+  const normalized = prepareGpuSequence(plan);
+  assert.deepEqual(normalized.gpuSequence.track, {first:3, end:5, start:8, finish:16});
+  assert.deepEqual(normalized.scenes.slice(3,5).map(s=>s.presentation.view), ['dispatch','dispatch']);
+  assert.ok(normalized.scenes.slice(3,5).every(s => s.presentation.labels === 'none' && !s.presentation.readouts.length));
+  const track = sheet.cues.filter(c => [3,4].includes(c.sceneIndex));
+  assert.deepEqual(track.map(c=>c.index), [0,1,2,3]);
+  const single = fixture(['package','cutaway','cutaway','dispatch','lanes','memory','lanes','payoff'], {
+    scenes: [scene('package',1),scene('cutaway',2.5),scene('cutaway',4.5),scene('dispatch',8),scene('lanes',4),
+      scene('memory',2.5),scene('lanes',3),scene('payoff',2.625)]
+  });
+  for (const f of [9*24,12*24-1,12*24,12*24+1,15*24]) {
+    const i=f<12*24?3:4;
+    assert.ok(paint(i,f).equals(single.paint(3,f)), 'Splitting a shot restarts the tracked packet at frame '+f);
+  }
+  const simultaneous = sheet.scenes[5].cues[0];
+  assert.equal(simultaneous.event,'compute');
+  for (const x of [32,64,96,128]) {
+    assert.notDeepEqual(rgb(paint(5,simultaneous.frame-1),x-9,64),[183,239,207]);
+    assert.deepEqual(rgb(paint(5,simultaneous.frame),x-9,64),[183,239,207]);
+  }
+  const writes=sheet.scenes[8].cues.filter(c => c.event==='output-write');
+  assert.deepEqual(writes.map(c => c.index),[0,1,2,3]);
+  for (const cue of writes) assert.deepEqual(rgb(paint(8,cue.frame),[32,64,96,128][cue.index]-4,115),[112,97,73]);
+});
+
 test('legacy GPU memory, one-lane and output-pixel views can play with authored motion time', () => {
   const { paint, sheet } = fixture(['memory', 'one-lane', 'payoff'], { visualMode: undefined });
   for (const indexed of sheet.scenes) assert.ok(paint(indexed.index, indexed.startFrame + 9).some(Boolean));
@@ -135,4 +165,29 @@ test('a trimmed pixel-score export edits the headline offline even with a stale 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('a default pump keeps its artwork and places each squeeze on the shared music clock', () => {
+  const views = ['phase','phase','phase','phase'];
+  const plan = {diagram:'peristaltic-pump', visualMode:undefined, scenes:views.map(v=>scene(v,2.5))};
+  const steady = fixture(views,{...plan,motionArc:'steady'});
+  const faster = fixture(views,{...plan,motionArc:'accelerating'});
+  assert.equal(faster.plan.visualMode,undefined);
+  const pinches=faster.sheet.cues.filter(c => c.event === 'roller-pinch');
+  assert.ok(pinches.length>=8);
+  assert.ok(pinches[1].frame-pinches[0].frame > pinches.at(-1).frame-pinches.at(-2).frame);
+  const rotor= createPictureTiming(faster.plan);
+  for (const cue of pinches) {
+    const shot = faster.sheet.scenes[cue.sceneIndex];
+    const pose=rotor(cue.sceneIndex,(cue.frame-shot.startFrame)/VIDEO_FPS);
+    const angle = 1.44 * Math.PI + pose.pumpTime * 0.66;
+    const rollerOffset = (angle - 1.5*Math.PI)/(Math.PI*2/3);
+    assert.ok(Math.abs(rollerOffset - Math.round(rollerOffset)) < 1e-7);
+  }
+  assert.ok(!steady.paint(2,135).equals(faster.paint(2,135)));
+  assert.ok(faster.paint(2,135).equals(faster.paint(2,135)));
+  const covered = createCueSheet({...faster.plan,artDirection:{key:'painted'},visualMode:'illustrated'});
+  assert.ok(covered.cues.length===4 && covered.cues.every(c=> c.event==='shot-emphasis'));
+  const untouched = createCueSheet({...faster.plan,motionArc:'reference'});
+  assert.equal(untouched.cues.length,0);
 });

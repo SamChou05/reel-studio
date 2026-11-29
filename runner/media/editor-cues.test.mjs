@@ -71,6 +71,8 @@ test('title and trim edits reuse the authored transport; direction and shot chan
   plan.motionArc = 'accelerating';
   plan.scenes[2].duration += 0.4;
   assert.notEqual(createCueSheet(plan), plan.editorCues);
-  plan.visualMode = 'cutaway';
+  plan.visualMode = 'illustrated';
+  assert.ok(createCueSheet(plan).cues.every(c => c.event === 'shot-emphasis'));
+  plan.motionArc = 'reference';
   assert.deepEqual(createCueSheet(plan).cues, []);
 });

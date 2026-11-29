@@ -107,6 +107,7 @@ function MemoryEntries({ accountId }: { accountId: string }) {
 
   const editing = input?.id && memory?.entries.some((e) => e.id === input.id);
   const unavailable = Boolean(input?.id && !editing);
+  const forgetting = memory?.entries.find((entry) => entry.id === forgetId);
   const disabled = busy || needsRefresh;
 
   return (
@@ -165,7 +166,7 @@ function MemoryEntries({ accountId }: { accountId: string }) {
                 </div>
               )}
               {!input &&
-                (!forgetId || forgetId === entry.id) &&
+                (!forgetting || forgetting.id === entry.id) &&
                 (forgetId === entry.id ? (
                   <div className="form-actions">
                     <span>Forget this preference?</span>
@@ -299,7 +300,7 @@ function MemoryEntries({ accountId }: { accountId: string }) {
                 </button>
               </div>
             </form>
-          ) : !forgetId || !memory.entries.some((e) => e.id === forgetId) ? (
+          ) : !forgetting ? (
             <div>
               <button
                 type="button"
