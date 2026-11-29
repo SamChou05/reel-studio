@@ -178,6 +178,7 @@ export async function performJob({
   }
   if (job.type === 'render') {
     let plan = job.draft.plan;
+    const firstRender = !plan;
     if (!plan) {
       const reference = await analyze();
       if (!reference.usable || footageNeeded(ref, reference))
@@ -185,10 +186,29 @@ export async function performJob({
       plan = await media.planDraft({
         reference,
         account: job.account,
-        note: ref.note,
+        note: [
+          ref.note,
+          job.draft.revisionDirection &&
+            'Changes requested for this cut: ' + job.draft.revisionDirection,
+        ]
+          .filter(Boolean)
+          .join('\n'),
         direction: job.draft.direction || '',
         workDir,
       });
+    }
+    if (
+      plan.format === 'pixel-explainer' &&
+      (firstRender || plan.artDirection) &&
+      media.prepareDraftArt
+    ) {
+      const artDirection = await media.prepareDraftArt({
+        plan,
+        draftId: job.draft.id,
+        reference: job.analysis,
+        workDir,
+      });
+      plan = { ...plan, artDirection };
     }
     const overlayTitle = job.draft.plan && job.draft.title !== plan.title ? job.draft.title : undefined;
     const rendered = await media.renderDraft({
@@ -218,7 +238,7 @@ export async function performJob({
       url.href;
     // Establish a live lease before the external action, and let the provider deduplicate retries.
     await verifyLease();
-    await linq.reply(ref.chatId, job.id, text, video);
+    await linq.reply(ref.chatId, job.id, text, video, job.draft?.title);
     return {};
   }
   if (job.type === 'publish') {

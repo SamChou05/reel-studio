@@ -60,7 +60,12 @@ test('signed envelopes must match raw bytes, time and receiver', () => {
 test('webhook persists complete allowlisted input before acknowledging and rejects forged requests', async (t) => {
   const calls = [];
   const server = listenForMessages({
-    env: { LINQ_ALLOWED_SENDERS: '+1222', LINQ_WEBHOOK_SECRET: secret, LINQ_LINE: '+1999', RUNNER_PORT: '0' },
+    env: {
+      LINQ_ALLOWED_SENDERS: '+1222',
+      LINQ_WEBHOOK_SECRET: secret,
+      LINQ_LINE: '+1999',
+      RUNNER_PORT: '0',
+    },
     studio: {
       inbound: async (f) => {
         calls.push(Object.fromEntries(f));
@@ -153,7 +158,10 @@ async function publisherFixture(t, { loseAck = false, wrongName = false } = {}) 
         return Response.json({ id: '1234', username: wrongName ? 'other' : 'orbitnotes' });
       if (url.endsWith('/media')) {
         assert.equal(i.body.get('upload_type'), 'resumable');
-        return Response.json({ id: '5555', uri: 'https://rupload.facebook.com/ig-api-upload/v24.0/5555' });
+        return Response.json({
+          id: '5555',
+          uri: 'https://rupload.facebook.com/ig-api-upload/v24.0/5555',
+        });
       }
       if (url.includes('rupload.facebook.com')) {
         assert.deepEqual(i.body, file);
@@ -289,7 +297,10 @@ test('owner ticket, callback cookie, permissions and explicit selection guard pr
   const dialog = new URL(initial.headers.get('location'));
   assert.equal(dialog.origin, 'https://www.facebook.com');
   assert.equal(dialog.searchParams.get('config_id'), '77');
-  assert.equal(dialog.searchParams.get('redirect_uri'), 'https://runner.example/connect/instagram/callback');
+  assert.equal(
+    dialog.searchParams.get('redirect_uri'),
+    'https://runner.example/connect/instagram/callback',
+  );
   const callback = endpoint + '/callback?code=fixture&state=' + dialog.searchParams.get('state');
   assert.equal((await fetch(callback, redirect)).status, 403);
   assert.equal(
@@ -336,7 +347,11 @@ test('Linq polling filters both identities, follows all cursors, resumes after s
   const line = '+15550000001',
     sender = '+15550000002',
     start = Date.parse('2026-09-02T12:00:00Z');
-  const env = { LINQ_LINE: line, LINQ_ALLOWED_SENDERS: sender, LINQ_START_AT: new Date(start).toISOString() };
+  const env = {
+    LINQ_LINE: line,
+    LINQ_ALLOWED_SENDERS: sender,
+    LINQ_START_AT: new Date(start).toISOString(),
+  };
   let clock = start + 10000,
     failed = false,
     offline = false;
@@ -457,7 +472,10 @@ test('render reuses measured reference evidence across variants without download
   const { writeFile } = await import('node:fs/promises');
   const workDir = await mkdtemp(join(tmpdir(), 'cached-reel-'));
   t.after(() => rm(workDir, { recursive: true, force: true }));
-  const blueprint = { duration: 8, beats: [{ start: 0, end: 8, role: 'hook', visual: 'A device opens' }] };
+  const blueprint = {
+    duration: 8,
+    beats: [{ start: 0, end: 8, role: 'hook', visual: 'A device opens' }],
+  };
   const timeline = { sampleCount: 9, coverageStart: 0, coverageEnd: 8 };
   for (const direction of ['GPUs', 'CPUs']) {
     const job = {
@@ -469,7 +487,7 @@ test('render reuses measured reference evidence across variants without download
         note: 'Use the style of the video.',
       },
       account: {},
-      draft: { direction },
+      draft: { id: 'draft-' + direction, direction, revisionDirection: 'Cut on the musical accents.' },
       analysis: {
         mode: 'media',
         sourceAvailable: true,
@@ -490,9 +508,16 @@ test('render reuses measured reference evidence across variants without download
         assert.equal(p.reference.formatBlueprint, blueprint);
         assert.equal(p.reference.timeline, timeline);
         assert.equal(p.direction, direction);
-        return { duration: 8 };
+        assert.match(p.note, /Cut on the musical accents/);
+        return { duration: 8, format: 'pixel-explainer' };
+      },
+      prepareDraftArt: async (p) => {
+        assert.equal(p.draftId, job.draft.id);
+        assert.equal(p.reference.formatBlueprint, blueprint);
+        return { key: 'art-' + direction };
       },
       renderDraft: async (p) => {
+        assert.deepEqual(p.plan.artDirection, { key: 'art-' + direction });
         await writeFile(p.outputPath, 'fixture');
         return { outputPath: p.outputPath, duration: 8 };
       },

@@ -1,5 +1,5 @@
 'use client';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Film, Download, Share2 } from 'lucide-react';
 import {
   type Draft,
@@ -102,6 +102,25 @@ export function DraftEditor({
       setBaseline(form);
       await refresh();
       setFeedback('Changes saved.');
+    });
+  };
+  const [creativeNote, setCreativeNote] = useState('');
+  const cutRequest = useRef('');
+  const newCut = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      cutRequest.current ||= crypto.randomUUID();
+      const result = await api<{ id: string }>(
+        '/api/drafts/' + encodeURIComponent(draft.id) + '/cut',
+        'POST',
+        {
+          revision: draft.revision,
+          requestId: cutRequest.current,
+          direction: creativeNote,
+        },
+      );
+      await refresh();
+      go('?draft=' + encodeURIComponent(result.id));
     });
   };
   const retry = () =>
@@ -301,6 +320,43 @@ export function DraftEditor({
               </button>
             </div>
           </form>
+        )}
+        {playable && (approvedRender || draft.status === 'published') && (
+          <details className="inset">
+            <summary>Make another cut</summary>
+            <form className="form" onSubmit={newCut}>
+              <label className="field">
+                What should change?
+                <textarea
+                  rows={3}
+                  maxLength={1200}
+                  required
+                  value={creativeNote}
+                  placeholder="Bring the camera inside the chip and build to a stronger ending."
+                  onChange={(e) => {
+                    setCreativeNote(e.target.value);
+                    cutRequest.current = '';
+                  }}
+                />
+              </label>
+              <div>
+                <button
+                  className="btn"
+                  disabled={busy || dirty || !creativeNote.trim()}
+                >
+                  Create new cut
+                </button>
+              </div>
+            </form>
+          </details>
+        )}
+        {draft.parentId && (
+          <button
+            className="quiet"
+            onClick={() => go('?draft=' + encodeURIComponent(draft.parentId!))}
+          >
+            Open previous cut
+          </button>
         )}
         {draft.status === 'published' && (
           <div className="review-note">

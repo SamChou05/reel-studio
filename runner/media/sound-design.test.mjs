@@ -107,3 +107,66 @@ test('music-only references keep an original instrumental score whose pulse and 
   const soft = renderMusicBed(p, 8000, 0, 32000);
   assert.ok(Math.abs(soft[120]) < Math.abs(weak[120]) * 0.3);
 });
+
+test('an instrumental reference with sparse detected attacks keeps drums, harmony and stereo energy past the last onset', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'reel-full-score-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const p = plan('gpu-parallel-lanes');
+  p.scenes.forEach((s, i) => {
+    s.duration = 6;
+    s.sourceStart = 6 * i;
+    s.sourceEnd = 6 * i + 6;
+  });
+  const a = p.formatMapping.audioEvidence;
+  a.duration = 12;
+  a.events = [{ start: 0, end: 12, label: 'Music', confidence: 0.98 }];
+  a.onsets = [0.1, 1.1];
+  a.musicProfile = {
+    brightnessHz: 232,
+    toneShare: 0.79,
+    pulseConfidence: 0,
+    levelCurve: [
+      { at: 0, levelDb: -15 },
+      { at: 12, levelDb: -15 }
+    ]
+  };
+  const result = await composeAudio(p, folder, 12);
+  assert.equal(result.channels, 2);
+  const wav = await readFile(result.output),
+    rate = wav.readUInt32LE(24);
+  assert.equal(wav.readUInt16LE(22), 2);
+  let power = 0,
+    sidePower = 0,
+    change = 0,
+    peak = 0,
+    previous = 0;
+  for (let i = rate * 7; i < rate * 11; i++) {
+    const l = wav.readInt16LE(44 + i * 4) / 32768,
+      r = wav.readInt16LE(46 + i * 4) / 32768;
+    const mid = (l + r) * 0.5,
+      side = (l - r) * 0.5;
+    power += mid * mid;
+    sidePower += side * side;
+    change += (mid - previous) ** 2;
+    previous = mid;
+    peak = Math.max(peak, Math.abs(l), Math.abs(r));
+  }
+  assert.ok(
+    Math.sqrt(power / (4 * rate)) > 0.105,
+    'music should retain a substantial bed well after the last measured attack'
+  );
+  assert.ok(sidePower / power > 0.002, 'upper instruments should occupy a useful stereo field');
+  assert.ok(change / power > 0.009, 'the late arrangement should retain percussion and harmonic detail');
+  assert.ok(peak > 0.32 && peak < 0.972, 'mixed sample headroom');
+  assert.ok(
+    designSound(p).cues.some((c) => c.kind === 'contact' && Math.abs(c.at - 6.035) < 0.001),
+    'picture cues remain timed to the scene even for music-led clips'
+  );
+
+  const fullSide = new Float32Array(rate * 12),
+    full = renderMusicBed(p, rate, 0, rate * 12, fullSide);
+  const partSide = new Float32Array(rate),
+    part = renderMusicBed(p, rate, 7, rate, partSide);
+  assert.deepEqual(part, full.slice(7 * rate, 8 * rate));
+  assert.deepEqual(partSide, fullSide.slice(7 * rate, 8 * rate));
+});

@@ -6,6 +6,8 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { command, ffmpeg, MediaError } from './process.mjs';
 import { createPixelPlate, pixelBackground } from './pixel-explainer.mjs';
+import {createCutawayStage} from './cutaway-stage.mjs';
+import {loadArtDirection} from './art-direction.mjs';
 import { designSound, mixOriginalCues, renderMusicBed } from './sound-design.mjs';
 
 const W = 720,
@@ -203,7 +205,11 @@ function paintPixel(ctx, plan, scene, index, progress, local, time, openingTitle
   }
   ctx.restore();
 }
-function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
+function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage) {
+  if(stage){
+    const scene=plan.scenes[index];stage(ctx,scene,index,bounded(local/scene.duration,0,1),local,time,titleEdit);
+    return;
+  }
   const scene = plan.scenes[index],
     v = scene.presentation;
   const p = bounded(local / scene.duration, 0, 1),
@@ -311,10 +317,10 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
   }
   ctx.restore();
 }
-function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate) {
+function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate, stage) {
   const v = plan.scenes[index].presentation;
   if (index === 0 || v.reveal === 'cut' || local >= v.transitionSeconds) {
-    translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate);
+    translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage);
     return;
   }
   const previous = plan.scenes[index - 1];
@@ -325,7 +331,7 @@ function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate) {
     Math.max(0, previous.duration - 1 / FPS),
     time - local - 1 / FPS,
     titleEdit,
-    drawPlate
+    drawPlate,stage
   );
   const entering = smooth(local / Math.max(0.01, v.transitionSeconds));
   ctx.save();
@@ -342,11 +348,11 @@ function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate) {
       ctx.translate(-W / 2, -H / 2);
     }
   }
-  translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate);
+  translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage);
   ctx.restore();
 }
 
-function paint(ctx, plan, time, openingTitle, drawPlate) {
+function paint(ctx, plan, time, openingTitle, drawPlate, stage) {
   let index = 0,
     local = time;
   while (index < plan.scenes.length - 1 && local >= plan.scenes[index].duration) {
@@ -358,9 +364,10 @@ function paint(ctx, plan, time, openingTitle, drawPlate) {
     background = validColor(scene.color) ? scene.color : '#17222a',
     foreground = ink(background);
   if (scene.presentation && plan.formatMapping) {
-    paintTranslated(ctx, plan, index, local, time, openingTitle, drawPlate);
+    paintTranslated(ctx, plan, index, local, time, openingTitle, drawPlate, stage);
     return;
   }
+  if(stage) { stage(ctx,scene,index,progress,local,time,openingTitle);return; }
   if (drawPlate) {
     paintPixel(ctx, plan, scene, index, progress, local, time, openingTitle, drawPlate);
     return;
@@ -467,40 +474,53 @@ export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0) 
       /* System speech is optional; the original instrumental track is portable. */
     }
   }
-  const frames = Math.ceil((full - trimStart - trimEnd) * sampleRate),
-    audio = Buffer.alloc(44 + frames * 2);
+  const frames = Math.ceil((full - trimStart - trimEnd) * sampleRate);
+  const side = sound.score ? new Float32Array(frames) : undefined;
+  const musicBed = sound.score ? renderMusicBed(plan, sampleRate, trimStart, frames, side) : null;
+  const channels = musicBed ? 2 : 1;
+  const audio = Buffer.alloc(44 + frames * channels * 2);
   audio.write('RIFF');
   audio.writeUInt32LE(audio.length - 8, 4);
   audio.write('WAVEfmt ', 8);
   audio.writeUInt32LE(16, 16);
   audio.writeUInt16LE(1, 20);
-  audio.writeUInt16LE(1, 22);
+  audio.writeUInt16LE(channels, 22);
   audio.writeUInt32LE(sampleRate, 24);
-  audio.writeUInt32LE(sampleRate * 2, 28);
-  audio.writeUInt16LE(2, 32);
+  audio.writeUInt32LE(sampleRate * channels * 2, 28);
+  audio.writeUInt16LE(channels * 2, 32);
   audio.writeUInt16LE(16, 34);
   audio.write('data', 36);
-  audio.writeUInt32LE(frames * 2, 40);
+  audio.writeUInt32LE(frames * channels * 2, 40);
   const foley = mixOriginalCues(sound.cues, sampleRate, trimStart, frames);
-  const musicBed = sound.score ? renderMusicBed(plan, sampleRate, trimStart, frames) : null;
+  let duck = 1;
   for (let f = 0; f < frames; f++) {
     const t = f / sampleRate + trimStart,
       voice = voices.find((v) => t >= v.start && t < v.start + v.duration);
-    let sample = (musicBed ? musicBed[f] : sound.score ? scoreSample(t, boundaries) : 0) + foley[f];
+    const bed = (musicBed ? musicBed[f] : sound.score ? scoreSample(t, boundaries) : 0) + foley[f];
+    const target = voice ? (musicBed ? 0.24 : 0.55) : 1;
+    duck += (target - duck) * (duck > target ? 1 / (sampleRate * 0.015) : 1 / (sampleRate * 0.12));
+    let center = bed * duck;
     if (voice) {
       const sampleIndex = Math.min(
         voice.samples - 1,
         Math.floor((t - voice.start) * sampleRate * voice.speed)
       );
-      sample = sample * 0.55 + (voice.data.readInt16LE(sampleIndex * 2) / 32768) * 0.84;
+      center += (voice.data.readInt16LE(sampleIndex * 2) / 32768) * 0.84;
     }
-    const envelope = Math.min(1, f / (sampleRate * 0.045), (frames - f) / (sampleRate * 0.1));
-    audio.writeInt16LE(Math.round(bounded(sample * envelope, -1, 1) * 32766), 44 + f * 2);
+    const envelope = Math.min(1, f / (sampleRate * 0.024), (frames - f) / (sampleRate * 0.075));
+    for (let ch = 0; ch < channels; ch++) {
+      const sample = center + (musicBed ? side[f] * duck * (ch === 0 ? 1 : -1) : 0);
+      audio.writeInt16LE(
+        Math.round(bounded(sample * envelope, -0.97, 0.97) * 32766),
+        44 + 2 * (f * channels + ch)
+      );
+    }
   }
   const output = path.join(dir, 'score.wav');
   await writeFile(output, audio);
   return {
     output,
+    channels,
     kind:
       sound.mode === 'quiet'
         ? 'quiet'
@@ -520,7 +540,8 @@ export async function renderDraft({
   outputPath,
   trimStart = 0,
   trimEnd = 0,
-  overlayTitle
+  overlayTitle,
+  visualAssets
 }) {
   if (
     !Array.isArray(plan?.scenes) ||
@@ -570,6 +591,9 @@ export async function renderDraft({
       canvas = createCanvas(W, H),
       ctx = canvas.getContext('2d');
     const drawPlate = plan.format === 'pixel-explainer' ? createPixelPlate(plan, fillMark) : null;
+    const artwork=visualAssets??await loadArtDirection(plan,workDir);
+    const stage=artwork || (plan.format==='pixel-explainer' && plan.formatMapping)
+      ? createCutawayStage(plan,artwork,drawPlate) : null;
     const temporary = path.join(temp, 'draft.mp4');
     const args = [
       '-hide_banner',
@@ -611,11 +635,11 @@ export async function renderDraft({
       '-c:a',
       'aac',
       '-b:a',
-      '72k',
+      '160k',
       '-ar',
       '48000',
       '-ac',
-      '1',
+      String(audio.channels || 1),
       '-t',
       duration.toFixed(3),
       '-movflags',
@@ -635,7 +659,7 @@ export async function renderDraft({
         plan,
         i / FPS + trimStart,
         typeof overlayTitle === 'string' ? overlayTitle.slice(0, 110) : undefined,
-        drawPlate
+        drawPlate,stage
       );
       const rgba = canvas.data();
       // Waiting for the write callback also keeps the canvas pixel view stable.

@@ -68,6 +68,8 @@ export type Source = {
   message: string;
 };
 export type Draft = {
+  parentId?: string;
+  revisionDirection?: string;
   formatMapping?: {
     storyPrinciple: string;
     mappedBeats: {

@@ -675,7 +675,11 @@ test('a shared drill Reel, two requested subjects and a later style direction pr
     ['format-question', 'What makes this reel work?', /moving gears/],
     ['story-question', 'How does it tell the story?', /The gears turn/],
     ['audio-question', 'What is the audio style?', /Measured a rhythmic pulse/],
-    ['visual-question', 'What is the visual style?', /Physical teardown.*Centered object.*Grayscale studio/],
+    [
+      'visual-question',
+      'What is the visual style?',
+      /Physical teardown.*Centered object.*Grayscale studio/,
+    ],
     ['camera-question', 'How is it shot?', /Centered object/],
   ];
   for (const [eventId, note, evidence] of questions) {
@@ -684,17 +688,53 @@ test('a shared drill Reel, two requested subjects and a later style direction pr
     assert.match(result.ack.text, evidence);
     const duplicate = await send({ eventId, note });
     assert.equal(duplicate.duplicate, true);
-    const row = await db.prepare("SELECT value FROM studio_records WHERE kind='job' AND id=?").bind(result.ack.id).first();
+    const row = await db
+      .prepare("SELECT value FROM studio_records WHERE kind='job' AND id=?")
+      .bind(result.ack.id)
+      .first();
     assert.equal(JSON.parse(row.value).notice, result.ack.text);
   }
-  const other = await send({ chatId: 'different-thread', eventId: 'different-audio', note:'What is the audio style?' });
+  const other = await send({
+    chatId: 'different-thread',
+    eventId: 'different-audio',
+    note: 'What is the audio style?',
+  });
   assert.equal(other.id, null);
   assert.equal(other.ack, undefined);
   const instruction = 'Use the audio style of the previous reel for this draft.';
   const editing = await send({ eventId: 'sound-direction', note: instruction });
   assert.equal(editing.id, next.id);
   const refs = (await library()).references;
-  assert.ok(refs.find(r=>r.id===next.id).note.includes(instruction));
-  assert.doesNotMatch(refs.find(r=>r.id===first.id).note, /What makes|How does|audio style/);
+  assert.ok(refs.find((r) => r.id === next.id).note.includes(instruction));
+  assert.doesNotMatch(refs.find((r) => r.id === first.id).note, /What makes|How does|audio style/);
   assert.equal((await library()).references.length, 2);
+});
+
+test('a creative recut keeps the reviewed original, source, account and idempotent render', async (t) => {
+  const { post, library, studio } = await fixture(t);
+  await post('example', {});
+  const original = (await library()).drafts[0];
+  const request = {
+    revision: original.revision,
+    requestId: 'be354361-1721-4ffd-bd2f-ccc4040b21c8',
+    direction: 'Make the reveals rhythmic and more tactile.',
+  };
+  const [first, second] = await Promise.all([
+    post('drafts/' + original.id + '/cut', request),
+    post('drafts/' + original.id + '/cut', request),
+  ]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const cut = (await first.json()).id;
+  assert.equal((await second.json()).id, cut);
+  const rows = (await library()).drafts;
+  const current = rows.find((d) => d.id === cut);
+  assert.equal(current.parentId, original.id);
+  assert.equal(current.refId, original.refId);
+  assert.equal(current.accountId, original.accountId);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((d) => d.id === original.id).mediaId, original.mediaId);
+  const { job } = await studio.post('/api/worker/claim', { messaging: false });
+  assert.equal(job.draft.id, cut);
+  assert.equal(job.draft.revisionDirection, request.direction);
 });

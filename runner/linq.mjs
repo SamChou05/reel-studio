@@ -147,12 +147,12 @@ export function createLinq(key, request = fetch) {
       }
       throw new Error('Attachment expired.');
     },
-    async reply(chatId, keyId, text, video) {
+    async reply(chatId, keyId, text, video, title = '') {
       if (!safeId(chatId)) throw new Error('Missing return conversation.');
       const parts = [{ type: 'text', value: text }];
       if (video) {
         const slot = await api('/attachments', 'POST', {
-          filename: 'draft.mp4',
+          filename: (title.replace(/[^\p{L}\p{N} -]+/gu, '').trim().slice(0,80) || 'draft') + '.mp4',
           content_type: 'video/mp4',
           size_bytes: video.length,
         });
