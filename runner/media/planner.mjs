@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { command, MediaError } from './process.mjs';
 import { selectSound } from './sound-design.mjs';
+import { coolingBrief, coolingCopy, ownerRequestedCooling } from './gpu-cooling-brief.mjs';
 
 const str = { type: 'string' };
 const number = { type: 'number' };
@@ -407,7 +408,9 @@ const technicalNotes = {
   ].join(' ')
 };
 
-function pixelBrief(account, input, sources) {
+const gpuSubject = /\bgpus?\b|graphics (?:processing units?|processors?|chips?|cards?)/i;
+
+function pixelBrief(account, input, sources, selectedTreatment, canContinueCooling) {
   const pixelStyle = /pixel[\s‑–-]*(?:art|cutaway|diagram)|pixelated|8[\s-]*bit/i;
   const referenceStyle = pixelStyle.test(
     [
@@ -427,17 +430,20 @@ function pixelBrief(account, input, sources) {
           s.words
         ))
   );
-  if (!referenceStyle && !styleSource) return null;
+  if (!referenceStyle && !styleSource && !selectedTreatment && !canContinueCooling) return null;
   const requested =
     input.variantDirection ||
     [input.creativeDirection, input.reference.description, ...input.reference.keywords].join(' ');
   const choices = ['standard', 'original'];
-  if (/\bgpus?\b|graphics (?:processing units?|processors?|chips?|cards?)/i.test(requested))
+  if (selectedTreatment || canContinueCooling || gpuSubject.test(requested))
     choices.push('gpu-parallel-lanes');
   if (/\bcpus?\b|central processing units?|central processors?/i.test(requested))
     choices.push('cpu-instruction');
   if (/peristal(?:tic|sis)|roller[ -]?(?:tube|pump)/i.test(requested)) choices.push('peristaltic-pump');
   if (/gradient[\s‑–-]+descent/i.test(requested)) choices.push('gradient-descent');
+  const coolingOnly = selectedTreatment === 'gpu-cooling';
+  const treatments = coolingOnly ? ['gpu-cooling'] : ['diagram', 'machine-cutaway'];
+  if (canContinueCooling) treatments.push('gpu-cooling');
   return {
     referenceStyle,
     supportsMachineCutaway: choices.includes('gpu-parallel-lanes'),
@@ -445,11 +451,16 @@ function pixelBrief(account, input, sources) {
       title: str,
       caption: str,
       diagram: enumeration(...choices),
-      ...(choices.includes('gpu-parallel-lanes') ? { visualTreatment: enumeration('diagram', 'machine-cutaway') } : {}),
+      ...(choices.includes('gpu-parallel-lanes') ? { visualTreatment: enumeration(...treatments) } : {}),
+      ...(coolingOnly || canContinueCooling ? { summary: str } : {}),
       scenes: array(pixelScene)
     }),
     direction: [
-      ...(choices.includes('gpu-parallel-lanes') ? ['For a GPU, visualTreatment machine-cutaway is a full-frame pixel-art workshop film: start with the image on an active monitor and the physical graphics card responsible for it, move through the cooler and copper board into the die, then back to the changing image. This treatment preserves the tactile identity of the card; use it for physical/exploded-view references, especially when a creator says the prior diagram lost the original feel. Titles are short, motivated by what is happening. Use diagram for schematic or equation-led instructions and other subjects. The machine-cutaway treatment has its own working GPU simulation even if you describe its scenes as original illustrations. Avoid reciting a fixed arithmetic example if the chosen story is how the card draws a frame. Describe the actual shot, not an instruction to the editor.'] : []),
+      ...(coolingOnly || canContinueCooling ? [
+        canContinueCooling ? 'The prior cut followed GPU cooling. Keep that mechanism for style edits, or choose another eligible treatment if the owner requests a different GPU story. The following physical shot list applies only to a cooling cut.' : '',
+        coolingBrief(input.reference.outputSchedule?.at(-1)?.end),
+      ] : []),
+      ...(!coolingOnly && choices.includes('gpu-parallel-lanes') ? ['For a GPU, visualTreatment machine-cutaway is a full-frame pixel-art workshop film: start with the image on an active monitor and the physical graphics card responsible for it, move through the cooler and copper board into the die, then back to the changing image. This treatment preserves the tactile identity of the card; use it for physical/exploded-view references, especially when a creator says the prior diagram lost the original feel. Titles are short, motivated by what is happening. Use diagram for schematic or equation-led instructions and other subjects. The machine-cutaway treatment has its own working GPU simulation even if you describe its scenes as original illustrations. Avoid reciting a fixed arithmetic example if the chosen story is how the card draws a frame. Describe the actual shot, not an instruction to the editor.'] : []),
       'Choose the actual rendering vocabulary with diagram. Select standard for ordinary vector illustrations. Select original or a named working diagram for chunky pixel graphics or a technical illustrated cutaway. Decide using the actual owner direction, active visual preferences and reference styling, in that order. A mention of screen pixels or graphics hardware as the topic is insufficient. For standard scenes, use the ordinary composition instructions, with narration and marks as requested in the schema; the following pixel-explainer constraints apply ONLY to a non-standard diagram.',
       (input.reference.formatBlueprint
         ? 'Make a technically precise original pixel-art explainer following the supplied source beat map. '
@@ -457,7 +468,7 @@ function pixelBrief(account, input, sources) {
         'Each on-screen headline is 2–6 words and detail one informative line of at most 9 words. Also write one spoken narration sentence per scene, at most 12 easy-to-say words long. Use sentence case in headlines and avoid semicolons. Use concrete everyday words, a strong visual question or hook, and no metadata or hashtags on screen.',
       'Select a diagram according to the actual new episode subject. "original" uses your own functional diagram. A named simulation is appropriate only when the new episode itself teaches that particular mechanism; mentions in a comparison, example, borrowed hook or reference style do not qualify. A named simulation already draws the parts and labels, so return an empty marks array in every scene for it.',
       ...choices
-        .filter((k) => technicalNotes[k])
+        .filter((k) => technicalNotes[k] && !coolingOnly)
         .map((k) => 'If the actual subject is ' + k + ': ' + technicalNotes[k]),
       'For "original": design a coherent, labeled educational diagram in the supplied scene marks. Use 5–14 legible flat rectangles, ellipses, capsules, rings, lines or other supported marks, positions as centers and extents on a 100×100 illustration area. Keep the main assembly inside x=12–88, y=15–85. Show which individual component moves or changes in response on each shot: select motion fixed, rotate, slide-x, slide-y or pulse on each mark. travel is the signed total rotation in degrees or x/y travel in diagram pixels, zero for fixed parts. Supply zero to two short labels per shot (uppercase, max 10 characters); other marks have an empty label. Add original, high-contrast coherent colors, avoid invented gauges or irrelevant numbers, and keep all important text in narration, headlines, detail or labels. Use the same physical/visual vocabulary across all scenes.'
     ].join('\n')
@@ -694,12 +705,17 @@ export async function planDraft({
     }
   };
   const sources = directionSources(input, active, account.visualMode);
-  const diagramOptions = pixelBrief(accountBrief, input, sources);
+  const gpuContext = previousCut?.diagram === 'gpu-parallel-lanes' || gpuSubject.test(input.variantDirection || [input.creativeDirection, input.reference.description].join(' '));
+  const manualTreatment = gpuContext && ['gpu-cooling', 'machine-cutaway', 'diagram'].includes(requestedTreatment)
+    ? requestedTreatment : null;
+  const coolingFromMessage = !requestedTreatment && ownerRequestedCooling(account, { previousCut, direction, revisionDirection, note });
+  const pinnedTreatment = manualTreatment || (coolingFromMessage ? 'gpu-cooling' : null);
+  const canContinueCooling = !pinnedTreatment && previousCut?.diagram === 'gpu-parallel-lanes' && previousCut.visualTreatment === 'gpu-cooling';
+  const diagramOptions = pixelBrief(accountBrief, input, sources, pinnedTreatment, canContinueCooling);
   const sourceBoards = (reference.frames || []).slice(0, 3);
-  const pinnedTreatment = diagramOptions?.supportsMachineCutaway &&
-    ['machine-cutaway', 'diagram'].includes(requestedTreatment) ? requestedTreatment : null;
   const task = [
-    ...(pinnedTreatment ? ['The owner selected this cut’s visual treatment in the editor: ' + pinnedTreatment + '. Build its storyboard and copy for that treatment.'] : []),
+    ...(manualTreatment ? ['The owner selected this cut’s visual treatment in the editor: ' + manualTreatment + '. Build its storyboard and copy for that treatment.'] : []),
+    ...(coolingFromMessage ? ['The owner’s message explicitly asks how GPU cooling works for this pixel-machine account. Build this episode with the physical gpu-cooling treatment and its matching shot list.'] : []),
     ...(sourceBoards.length ? ['The original reference occupies the first ' + sourceBoards.length + ' image(s), sampled chronologically. Inspect its use of space, environment, palette, viewpoint, lettering, transitions and payoff. Ignore website/player controls overlaid on captured images. Carry across those relationships using original imagery of the new subject.'] : []),
     ...(previousBoard ? ['The LAST image is a 3-by-3 board from the actual previous output in playback order. Compare it directly with the source evidence. Use the owner’s feedback to decide which visual choices to change. This last board is not the original reference.'] : []),
     ...(previousCut
@@ -740,12 +756,14 @@ export async function planDraft({
         creativeControls: controlSchema(sources)
       })
     : shotSchema;
-  const result = await ask(task, schema, [...sourceBoards, ...(previousBoard ? [previousBoard] : [])]);
+  const response = await ask(task, schema, [...sourceBoards, ...(previousBoard ? [previousBoard] : [])]);
+  const cooling = pinnedTreatment === 'gpu-cooling' || (canContinueCooling && response.visualTreatment === 'gpu-cooling');
+  const result = cooling ? coolingCopy(response, schedule) : response;
   const controls = directedControls(result.creativeControls, sources);
   const visualRequest =
     controls.visualMode || (controlOptions.visualMode.includes(account.visualMode) ? account.visualMode : '');
   const pixel =
-    pinnedTreatment === 'machine-cutaway' || visualRequest === 'pixel-score' ||
+    Boolean(pinnedTreatment) || cooling || visualRequest === 'pixel-score' ||
     Boolean(
       diagramOptions &&
         result.diagram !== 'standard' &&
@@ -755,7 +773,7 @@ export async function planDraft({
   // described as an original illustration by the model and still needs the physical stage.
   const machineCutaway = pinnedTreatment === 'machine-cutaway' || (!pinnedTreatment &&
     pixel && diagramOptions?.supportsMachineCutaway && result.visualTreatment === 'machine-cutaway' && visualRequest !== 'illustrated');
-  const diagram = machineCutaway ? 'gpu-parallel-lanes'
+  const diagram = pinnedTreatment || machineCutaway || cooling ? 'gpu-parallel-lanes'
     : pixel && (!result.diagram || result.diagram === 'standard') ? 'original' : result.diagram;
   if (!Array.isArray(result.scenes) || result.scenes.length < (blueprint ? 1 : 2))
     throw new MediaError('plan_invalid', 'The model returned too few scenes. Retry the draft.');
@@ -851,7 +869,9 @@ export async function planDraft({
     format: pixel ? 'pixel-explainer' : 'animated-illustration',
     ...(pixel ? { diagram } : {}),
     ...controls,
-    ...(machineCutaway ? { visualTreatment: 'machine-cutaway', visualMode: 'pixel-score' } : {}),
+    ...(cooling ? { visualTreatment: 'gpu-cooling', visualMode: 'pixel-score', summary: text(result.summary, 420) }
+      : machineCutaway ? { visualTreatment: 'machine-cutaway', visualMode: 'pixel-score' }
+      : pinnedTreatment === 'diagram' ? { visualMode: 'pixel-score' } : {}),
     title: text(result.title, 100) || scenes[0].headline,
     caption: text(result.caption, 1200),
     handle: text(account.handle || account.name, 65),

@@ -221,3 +221,78 @@ test('a physical GPU treatment carries the matching scene renderer when the mode
   assert.equal(plan.visualTreatment,'machine-cutaway');
   model.verify();
 });
+
+test('a selected cooling cut keeps the original boards, account sound and source timing when the model repeats the old film', async () => {
+  const boundaries = [0, 1, 3.5, 8, 16, 20, 22.5, 24.5, 25.5, 27.5, 28.12];
+  const beats = boundaries.slice(1).map((end, i) => ({ start: boundaries[i], end, visual: 'A drill opens and returns.' }));
+  const preference = 'Lead with instrumental music.';
+  const plan = await planDraft({
+    account: { name: 'Cutaway Works', visualMode: 'illustrated' },
+    requestedTreatment: 'gpu-cooling',
+    previousCut: { diagram: 'gpu-parallel-lanes', title: 'How does a GPU draw this?' },
+    previousBoard: 'old.jpg',
+    reference: { ...reference, frames: ['drill.jpg'], formatBlueprint: { duration: 28.12, beats } },
+    direction: 'What keeps a GPU cool?', revisionDirection: 'Show the copper and let it breathe.',
+    preferences: [{ dimension: 'sound', status: 'active', preference }],
+    ask: async (prompt, schema, images) => {
+      assert.deepEqual(images, ['drill.jpg', 'old.jpg']);
+      assert.deepEqual(schema.properties.visualTreatment.enum, ['gpu-cooling']);
+      assert.match(prompt, /liquid evaporates at the hot end/i);
+      assert.match(prompt, /Show the copper and let it breathe/);
+      assert.match(prompt, /How does a GPU draw this/);
+      return {
+        ...answer, diagram: 'original', visualTreatment: 'machine-cutaway', title: 'How a GPU draws a cable car',
+        caption: 'Watch the gondola ride.', summary: 'A gondola gets drawn.', audioMode: 'score',
+        creativeControls: { soundPreference: [proposal('score', 'preference-0', preference)] },
+        scenes: beats.map((_, i) => ({ ...scene, referenceBeat: i + 1, role: 'Draw pixels', adaptation: 'Draw a cable car.', presentation: {} })),
+      };
+    },
+  });
+  assert.equal(plan.title, 'What keeps a GPU cool?');
+  assert.equal(plan.visualTreatment, 'gpu-cooling');
+  assert.equal(plan.diagram, 'gpu-parallel-lanes');
+  assert.equal(plan.visualMode, 'pixel-score');
+  assert.equal(plan.soundPreference, 'score');
+  for (const copy of [plan.summary, plan.caption]) assert.match(copy, /heat pipe.*condenses.*fins.*fan/i);
+  assert.doesNotMatch(JSON.stringify(plan), /cable car|gondola|draw pixels/i);
+  assert.deepEqual(plan.scenes.map((s) => s.sourceStart), boundaries.slice(0, -1));
+  assert.match(plan.formatMapping.mappedBeats.map(b => b.adaptation).join(' '), /evaporates.*vapor.*cool end.*wick.*air/i);
+});
+
+test('switching away from a cooling cut honors the old treatments and leaves an unrelated account alone', async () => {
+  for (const requestedTreatment of ['diagram', 'machine-cutaway']) {
+    const plan = await planDraft({ previousCut: { diagram: 'gpu-parallel-lanes', visualTreatment: 'gpu-cooling' }, requestedTreatment,
+      reference, direction: 'GPU', account: { name: 'Cutaway Works' }, ask: fakePlanner({visualTreatment: 'gpu-cooling'}).ask });
+    assert.equal(plan.diagram, 'gpu-parallel-lanes');
+    assert.equal(plan.visualTreatment, requestedTreatment === 'diagram' ? undefined : requestedTreatment);
+    assert.equal(plan.summary, undefined);
+  }
+  const other = await planDraft({ account: { name: 'Train Reviews' }, reference, direction: 'Steam railways',
+    ask: fakePlanner({}, (_prompt, schema) => assert.equal(schema.properties.visualTreatment, undefined)).ask });
+  assert.equal(other.format, 'animated-illustration');
+  assert.equal(other.visualTreatment, undefined);
+});
+
+test('an owner can text an explicit thermal subject to a pixel-machine account without a prior cut', async () => {
+  const account = { name: 'Cutaway Works', about: 'Pixel-art machine cutaways' };
+  const ordinary = { name: 'Gadget Reviews', about: 'PC hardware reviews and buying guides' };
+  const clip = { ...reference, summary: 'A source about a GPU cooler.', keywords: ['heat pipe'] };
+  const scenarios = [
+    { account, note: 'Show how a GPU cooler works.', wanted: true },
+    { account, note: 'Follow the GPU heat pipe.', direction: 'GPUs', wanted: true },
+    { account, note: 'Follow the GPU heat pipe.', direction: 'Follow the heat pipe.', wanted: true },
+    { account, direction: 'What keeps a GPU cool?', wanted: true },
+    { account, note: 'How does a GPU draw a frame?', wanted: false },
+    { account, note: 'Make a cool GPU video.', wanted: false },
+    { account, note: 'Show how the GPU draws a frame and for CPUs follow the heat pipe.', direction: 'GPUs', wanted: false },
+    { account, note: 'Follow the GPU heat pipe.', direction: 'CPUs', wanted: false },
+    { account, note: 'Follow the GPU heat pipe.', requestedTreatment: 'diagram', wanted: false },
+    { account: ordinary, note: 'Show how a GPU cooler works.', wanted: false },
+    { account, note: 'Use the original format.', preferences: [{dimension:'visual',preference:'Show the GPU cooler.'}], wanted: false },
+  ];
+  for (const { wanted, ...args } of scenarios) {
+    const plan = await planDraft({ ...args, reference: clip, ask: fakePlanner({}).ask });
+    assert.equal(plan.visualTreatment === 'gpu-cooling', wanted, JSON.stringify(args));
+    if (wanted) assert.equal(plan.title, 'What keeps a GPU cool?');
+  }
+});

@@ -251,6 +251,7 @@ export function DraftEditor({
         {draft.formatMapping?.mappedBeats.length ? (
           <details className="inset">
             <summary>How this draft uses the reference</summary>
+            {draft.summary && <p className="prose">{draft.summary}</p>}
             {draft.formatMapping.storyPrinciple && (
               <p className="prose">{draft.formatMapping.storyPrinciple}</p>
             )}
@@ -390,6 +391,7 @@ export function DraftEditor({
                   }}>
                     <option value="">Let the agent choose</option>
                     <option value="machine-cutaway">Physical machine cutaway</option>
+                    <option value="gpu-cooling">GPU cooling cutaway</option>
                     <option value="diagram">Diagram</option>
                   </select>
                 </label>

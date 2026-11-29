@@ -1,3 +1,4 @@
+import { coolingFoley, mixCoolingFoley, renderCoolingScore } from './gpu-cooling-score.mjs';
 import { machineTreatment, cutawayFoley, mixCutawayFoley, renderCutawayScore } from './machine-score.mjs';
 import { createCueSheet } from './editor-cues.mjs';
 import { originalInstrumental } from './instrumental-score.mjs';
@@ -70,6 +71,7 @@ export function designSound(plan) {
   }
   const gpu = plan.diagram === 'gpu-parallel-lanes',
     cpu = plan.diagram === 'cpu-instruction';
+  if (plan.visualTreatment === 'gpu-cooling') return { mode, score, cues: coolingFoley(plan, mode) };
   const sheet = createCueSheet(plan);
   if (machineTreatment(plan)) return {mode, score, cues:cutawayFoley(sheet.cues,mode,total)};
   if (sheet.cues.length) {
@@ -183,6 +185,10 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
   const pcm = new Float32Array(frames);
   const firstFrame = Math.round(start * sampleRate);
   for (const cue of cues) {
+    if (cue.cooling) {
+      mixCoolingFoley(pcm, cue, sampleRate, firstFrame);
+      continue;
+    }
     if (cue.machine) { mixCutawayFoley(pcm,cue,sampleRate,firstFrame); continue; }
     const origin = Math.round(cue.at * sampleRate),
       length = Math.ceil(cue.length * sampleRate);
@@ -227,6 +233,9 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
 
 /** Render the original score; the optional side signal carries stereo width around the mono center. */
 export function renderMusicBed(plan, sampleRate, start, frames, side) {
+  if (plan.visualTreatment === 'gpu-cooling') {
+    return selectSound(plan).score ? renderCoolingScore(plan, sampleRate, start, frames, side) : null;
+  }
   const evidence = plan.formatMapping?.audioEvidence;
   const measuredMusic = evidence?.status === 'analyzed' && evidence.events?.some(isMusic);
   if (plan.soundPreference && !selectSound(plan).score) return null;

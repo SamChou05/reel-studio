@@ -1,3 +1,5 @@
+import { coolingTimeline } from './gpu-cooling-timeline.mjs';
+
 // Picture and score share the same full-length transport, including when an export is trimmed.
 export const VIDEO_FPS = 24;
 const VERSION = 1;
@@ -43,6 +45,7 @@ function actions(view, i, n, duration) {
 // Preserve the reference shot lengths. Across adjacent shots in the middle of a full GPU
 // explainer, follow the same packet rather than restarting a one-lane illustration on each cut.
 export function prepareGpuSequence(plan) {
+  if (plan?.visualTreatment === 'gpu-cooling') return plan;
   if (plan?.gpuSequence || plan?.diagram !== 'gpu-parallel-lanes' || (plan.visualMode !== 'pixel-score' && plan.visualTreatment !== 'machine-cutaway') ||
       plan.motionArc !== 'accelerating' || plan.scenes?.length < 5 || !plan.scenes?.every(s => s.presentation)) return plan;
   const edges = [0];
@@ -143,7 +146,7 @@ export function createCueSheet(plan) {
     plan.scenes.map((s) => [s.duration, s.presentation?.view || '']),
     ...(usesPacing(plan) && !chipChoreography(plan) ? ['paced-picture', proceduralPump(plan)] : []),
     ...(plan.gpuSequence ? ['continuous-gpu-track', plan.gpuSequence] : []),
-    ...(plan.visualTreatment === 'machine-cutaway' ? [plan.visualTreatment] : [])
+    ...(['machine-cutaway', 'gpu-cooling'].includes(plan.visualTreatment) ? [plan.visualTreatment] : [])
   ]);
   const stored = plan.editorCues;
   if (
@@ -157,6 +160,19 @@ export function createCueSheet(plan) {
   )
     return stored;
   const clock = transport(duration, tempo, plan.motionArc === 'steady');
+  if (plan.visualTreatment === 'gpu-cooling') {
+    const timeline = coolingTimeline(plan);
+    let start = 0;
+    const scenes = plan.scenes.map((scene, index) => {
+      const startFrame = Math.ceil(start * VIDEO_FPS - 1e-7);
+      start += scene.duration;
+      const endFrame = Math.ceil(start * VIDEO_FPS - 1e-7);
+      const cues = timeline.cues.filter(c => c.frame >= startFrame && c.frame < endFrame)
+        .map(c => ({ ...c, sceneIndex: index }));
+      return { index, startFrame, endFrame, cues };
+    });
+    return { version: VERSION, signature, fps: VIDEO_FPS, duration, scenes, cues: scenes.flatMap(s => s.cues), clock };
+  }
   const mapped = chipChoreography(plan);
   const paced = !mapped && usesPacing(plan);
   const pump = paced && proceduralPump(plan);

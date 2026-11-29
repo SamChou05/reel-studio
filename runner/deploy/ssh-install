@@ -7,7 +7,7 @@ if [[ "$#" != 1 || ! "$1" =~ ^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0
 fi
 target=$1
 cd -- "$(dirname -- "$0")/.."
-files=(media/*.mjs media/package.json media/package-lock.json media/audio-tags.py media/assets/*.png media/fonts/*.ttf media/fonts/OFL.txt
+files=(media/*.mjs media/package.json media/package-lock.json media/audio-tags.py media/assets/*.png media/fonts/*.ttf media/fonts/*OFL.txt
        deploy/Dockerfile deploy/Dockerfile.dockerignore deploy/Proxy.Dockerfile deploy/Proxy.Dockerfile.dockerignore
        deploy/Caddyfile deploy/compose.yaml deploy/configure.py deploy/operator deploy/README.md)
 for entry in *.mjs; do if [[ "$entry" != *.test.mjs ]]; then files+=("$entry"); fi; done

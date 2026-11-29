@@ -823,3 +823,31 @@ test('a creative recut keeps the reviewed original, source, account and idempote
   assert.equal(job.draft.id, cut);
   assert.equal(job.draft.revisionDirection, request.direction);
 });
+
+test('GPU cooling is an opt-in cut from a finished GPU parent, scoped to its media and account', async (t) => {
+  const { db, post, library, studio } = await fixture(t);
+  await post('example', {});
+  const original = (await library()).drafts[0];
+  const request = { revision: original.revision, requestId: 'f40445bc-391b-4d73-acc9-84421253ead4', treatment: 'gpu-cooling' };
+  const route = 'drafts/' + original.id + '/cut';
+  assert.equal((await post(route, request)).status, 400);
+  await db.prepare("UPDATE studio_records SET value=json_set(value, '$.plan.diagram','gpu-parallel-lanes', '$.plan.visualTreatment','machine-cutaway') WHERE id=?").bind(original.id).run();
+  const accepted = await post(route, request);
+  assert.equal(accepted.status, 200);
+  const { id } = await accepted.json();
+  assert.equal((await (await post(route, request)).json()).id, id);
+  const { job } = await studio.post('/api/worker/claim', { messaging: false });
+  assert.equal(job.type, 'render');
+  assert.equal(job.draft.requestedTreatment, 'gpu-cooling');
+  assert.equal(job.draft.direction, 'What keeps a GPU cool?');
+  assert.equal(job.ref.id, original.refId);
+  assert.equal(job.account.id, original.accountId);
+  assert.equal(job.draft.parentId, original.id);
+  assert.equal(job.previousCut.visualTreatment, 'machine-cutaway');
+  assert.equal(job.previousMediaId, original.mediaId);
+  const learn = await db.prepare("SELECT count(*) AS n FROM studio_records WHERE kind='job' AND json_extract(value, '$.type')='learn' AND json_extract(value, '$.draftId')=?").bind(id).first();
+  assert.equal(learn.n, 0);
+  const originalAfter = (await library()).drafts.find((row) => row.id === original.id);
+  assert.equal(originalAfter.title, original.title);
+  assert.equal(originalAfter.mediaId, original.mediaId);
+});
