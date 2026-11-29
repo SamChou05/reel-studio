@@ -367,8 +367,21 @@ export function DraftEditor({
           <div className="review-note">
             {!account?.canPublish && (
               <p className="subtle">
-                Direct publishing is not connected. Download the video to post
-                it yourself.
+                {account?.platform === 'instagram' ? (
+                  <>
+                    <a
+                      className="link"
+                      href="?view=accounts"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Connect Instagram
+                    </a>{' '}
+                    to publish this draft from the studio.
+                  </>
+                ) : (
+                  'Download the video to post it to your account.'
+                )}
               </p>
             )}
             {dirty && (
