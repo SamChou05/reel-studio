@@ -196,3 +196,19 @@ test('learned silence applies to a regular plan without any visual brief or blue
   assert.equal(plan.visualMode, undefined);
   assert.equal(plan.motionArc, undefined);
 });
+
+test('an ordinary account with an unrelated visual topic and observed preferences keeps a standard plan', async () => {
+  const model = fakePlanner({}, (prompt, schema) => {
+    assert.equal(schema.properties.diagram, undefined);
+    assert.ok(!prompt.includes('Bring back the blocky sprite style.'));
+  });
+  const plan = await planDraft({
+    account: { name: 'Display science' }, reference,
+    note: 'Explain how a graphics card writes four pixels to memory.',
+    preferences: [{ dimension: 'visual', slot: 'visual.style', status: 'observed', preference: 'Bring back the blocky sprite style.' }],
+    ask: model.ask
+  });
+  model.verify();
+  assert.equal(plan.format, 'animated-illustration');
+  for (const key of ['visualMode', 'soundPreference', 'motionArc']) assert.equal(Object.hasOwn(plan,key), false);
+});

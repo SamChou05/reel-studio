@@ -423,7 +423,7 @@ function pixelBrief(account, input, sources) {
     (s) =>
       s.dimension === 'visual' ||
       (!s.dimension &&
-        /pixel|sprite|illustrat|paint|hand[- ]?drawn|handheld game|retro game|cutaway|low[- ]res|8[- ]?bit/i.test(
+        /pixel(?:ated|ly|[ -]?(?:art|animation|diagram|cutaway))|(?:chunky|blocky) pixels?|sprite|illustrat|paint|hand[- ]?drawn|handheld game|retro game|cutaway|low[- ]res|8[- ]?bit/i.test(
           s.words
         ))
   );
