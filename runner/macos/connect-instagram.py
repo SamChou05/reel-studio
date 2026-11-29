@@ -9,6 +9,9 @@ import sys
 import webbrowser
 
 
+META_DEVELOPER_LOGIN = "https://business.facebook.com/business/loginpage/?next=https%3A%2F%2Fdevelopers.facebook.com%2Fapps%2F"
+
+
 def main():
     base = Path.home() / "Library/Application Support/Reel Studio"
     config = json.loads((base / "runner-config.json").read_text())
@@ -16,11 +19,12 @@ def main():
     if not studio.startswith("https://"):
         raise ValueError("Pair the Mac with the hosted Reel Studio first.")
     print("Connect a professional Instagram account linked to a Facebook Page you manage.")
-    print("Sign in to Meta for Developers and select your business app.")
+    print("Sign in with the Facebook account that manages the linked Page and select your Meta business app.")
     print("Enable the Instagram API with Facebook Login and Facebook Login for Business.")
     print("Register this exact Valid OAuth Redirect URI:\n\n" + studio + "/api/instagram/callback\n")
     print("Select pages_show_list, pages_read_engagement, instagram_basic and instagram_content_publish.")
-    webbrowser.open("https://developers.facebook.com/apps/")
+    print("Meta developer sign-in: " + META_DEVELOPER_LOGIN)
+    webbrowser.open(META_DEVELOPER_LOGIN)
     app_id = input("Meta app ID: ").strip()
     app_secret = getpass.getpass("Meta app secret (hidden): ").strip()
     config_id = input("Facebook Login for Business configuration ID (Enter to use scopes): ").strip()

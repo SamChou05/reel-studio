@@ -9,6 +9,9 @@ import {
 } from './studio-model';
 import type { RunAction } from './forms';
 
+const metaDeveloperLogin =
+  'https://business.facebook.com/business/loginpage/?next=https%3A%2F%2Fdevelopers.facebook.com%2Fapps%2F';
+
 const signup: Record<Platform, string> = {
   instagram: 'https://www.instagram.com/accounts/emailsignup/',
   youtube: 'https://www.youtube.com/create_channel',
@@ -52,6 +55,7 @@ export function SocialConnections({
   showImports?: boolean;
 }) {
   const [details, setDetails] = useState(false);
+  const [callbackUrl, setCallbackUrl] = useState('');
   const imported = (studio.worker.publishingAccounts || []).filter(
     (candidate) =>
       !studio.accounts.some(
@@ -111,7 +115,12 @@ export function SocialConnections({
                 type="button"
                 className="quiet"
                 aria-expanded={details}
-                onClick={() => setDetails(!details)}
+                onClick={() => {
+                  if (!details && window.location.protocol === 'https:') {
+                    setCallbackUrl(new URL('/api/instagram/callback', window.location.origin).href);
+                  }
+                  setDetails(!details);
+                }}
               >
                 {details ? 'Hide setup' : 'Publishing setup'}
               </button>
@@ -119,10 +128,21 @@ export function SocialConnections({
             {details &&
               (studio.worker.renderHost !== 'server' ||
               studio.worker.instagramConnectOnMac ? (
-                <p className="subtle">
-                  On your Mac, open <strong>Connect Instagram.command</strong>{' '}
-                  in the project’s <code>runner/macos</code> folder.
-                </p>
+                <div>
+                  <p className="subtle">
+                    <a className="link" href={metaDeveloperLogin} target="_blank" rel="noopener noreferrer">Sign in to Meta for Developers</a>{' '}
+                    with the Facebook account that manages the Page linked to your professional Instagram account.
+                  </p>
+                  {callbackUrl && (
+                    <p className="subtle">
+                      Add this to your Meta app’s valid OAuth redirect URIs.<br />
+                      <code style={{ overflowWrap: 'anywhere' }}>{callbackUrl}</code>
+                    </p>
+                  )}
+                  <p className="subtle">
+                    On the Mac running Reel Studio, open <strong>Connect Instagram.command</strong> in <code>runner/macos</code> and enter your Meta app credentials.
+                  </p>
+                </div>
               ) : (
                 <p className="subtle">
                   On your paired runner, set <code>REEL_RUNNER_PUBLIC_URL</code>
