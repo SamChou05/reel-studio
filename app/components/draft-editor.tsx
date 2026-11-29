@@ -106,6 +106,7 @@ export function DraftEditor({
     });
   };
   const [creativeNote, setCreativeNote] = useState('');
+  const [treatment, setTreatment] = useState('');
   const cutRequest = useRef('');
   const newCut = (e: FormEvent) => {
     e.preventDefault();
@@ -118,6 +119,7 @@ export function DraftEditor({
           revision: draft.revision,
           requestId: cutRequest.current,
           direction: creativeNote,
+          ...(treatment ? { treatment } : {}),
         },
       );
       await refresh();
@@ -368,7 +370,7 @@ export function DraftEditor({
                 <textarea
                   rows={3}
                   maxLength={1200}
-                  required
+                  required={!treatment}
                   value={creativeNote}
                   placeholder="Bring the camera inside the chip and build to a stronger ending."
                   onChange={(e) => {
@@ -377,10 +379,23 @@ export function DraftEditor({
                   }}
                 />
               </label>
+              {draft.supportsGpuTreatment && (
+                <label className="field">
+                  Visual treatment
+                  <select value={treatment} disabled={busy} onChange={(e) => {
+                    setTreatment(e.target.value);
+                    cutRequest.current = '';
+                  }}>
+                    <option value="">Let the agent choose</option>
+                    <option value="machine-cutaway">Physical machine cutaway</option>
+                    <option value="diagram">Diagram</option>
+                  </select>
+                </label>
+              )}
               <div>
                 <button
                   className="btn"
-                  disabled={busy || dirty || !creativeNote.trim()}
+                  disabled={busy || dirty || (!creativeNote.trim() && !treatment)}
                 >
                   Create new cut
                 </button>

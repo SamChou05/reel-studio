@@ -182,6 +182,7 @@ async function stage(node) {
       if ((file.endsWith('.mjs') && !file.endsWith('.test.mjs')) || ['audio-tags.py', 'package.json', 'package-lock.json'].includes(file))
         await copyFile(join(runner, 'media', file), join(mediaDir, file));
     await cp(join(runner, 'media/fonts'), join(mediaDir, 'fonts'), { recursive: true });
+    await cp(join(runner, 'media/assets'), join(mediaDir, 'assets'), { recursive: true });
     const npm = await executable('npm');
     const env = { ...process.env, PATH: dirname(node) + delimiter + process.env.PATH };
     const result = spawnSync(npm, ['ci', '--no-audit', '--no-fund', '--omit=dev'], {

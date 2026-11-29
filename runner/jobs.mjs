@@ -124,12 +124,26 @@ export async function performJob({
       ['cover', 'metadata', 'link-preview', 'brief'].includes(cached?.mode) &&
       cached.summary;
     if (hasVisualEvidence || reusableText) {
+      let frames = [];
+      if (hasVisualEvidence && job.type === 'render' && media.readSourceBoards) {
+        frames = await media.readSourceBoards(ref, workDir);
+        if (!frames.length && media.captureSourceBoards) {
+          try {
+            const referencePath = ref.attachmentId ? join(workDir, 'source-clip') : undefined;
+            if (referencePath) await writeFile(referencePath, await studio.media(ref.attachmentId), { mode: 0o600 });
+            frames = await media.captureSourceBoards({ url: ref.url, referencePath, workDir });
+            if (frames.length) await media.rememberSourceBoards(ref, frames);
+          } catch {
+            console.warn('Original frames unavailable for this render. Using the saved inspection.');
+          }
+        }
+      }
       return {
         ...cached,
         usable: cached.usable !== false,
         url: ref.url || '',
         note: ref.note || '',
-        frames: [],
+        frames,
         timeline: cached.evidence?.timeline || null,
         formatBlueprint: cached.formatBlueprint || null,
       };
@@ -139,7 +153,11 @@ export async function performJob({
       referencePath = join(workDir, 'reference');
       await writeFile(referencePath, await studio.media(ref.attachmentId), { mode: 0o600 });
     }
-    return media.analyzeReference({ url: ref.url, note: ref.note, referencePath, workDir });
+    const analysis = await media.analyzeReference({ url: ref.url, note: ref.note, referencePath, workDir });
+    if (analysis.mode === 'media' && analysis.frames?.length && media.rememberSourceBoards) {
+      await media.rememberSourceBoards(ref, analysis.frames).catch(() => console.warn('Could not cache the reference boards.'));
+    }
+    return analysis;
   }
   if (job.type === 'learn') {
     if (job.learning.kind === 'edit') return { suggestions: [] };
@@ -197,7 +215,17 @@ export async function performJob({
         return { needsSource: true, error: sourceLimitation(reference.mode, !!ref.url) };
       const revisionNote = job.draft.revisionDirection || '';
       const preferences = job.memory || [];
+      let previousBoard;
+      if (job.previousCut && job.previousMediaId && media.previousCutBoard) {
+        try {
+          previousBoard = await media.previousCutBoard(await studio.media(job.previousMediaId), job.previousCut.duration, workDir);
+        } catch {
+          console.warn('The prior cut could not be decoded for visual comparison.');
+        }
+      }
       plan = await media.planDraft({
+        previousBoard,
+        requestedTreatment: job.draft.requestedTreatment,
         previousCut: job.previousCut,
         reference,
         account: job.account,

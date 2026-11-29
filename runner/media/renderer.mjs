@@ -9,6 +9,7 @@ import path from 'node:path';
 import { command, ffmpeg, MediaError } from './process.mjs';
 import { createPixelPlate, pixelBackground, scorePlateBackground } from './pixel-explainer.mjs';
 import { createCutawayStage } from './cutaway-stage.mjs';
+import { createGpuCutaway } from './gpu-cutaway.mjs';
 import {loadArtDirection} from './art-direction.mjs';
 import { designSound, mixOriginalCues, renderMusicBed } from './sound-design.mjs';
 
@@ -609,15 +610,16 @@ export async function renderDraft({
       canvas = createCanvas(W, H),
       ctx = canvas.getContext('2d');
     const pixelScore = plan.visualMode === 'pixel-score';
+    const machineCutaway = plan.visualTreatment === 'machine-cutaway' && plan.diagram === 'gpu-parallel-lanes';
     const drawPlate = pixelScore || plan.format === 'pixel-explainer' ? createPixelPlate(plan, fillMark) : null;
-    const artwork = pixelScore ? null : visualAssets ?? (await loadArtDirection(plan, workDir));
+    const artwork = pixelScore || machineCutaway ? null : visualAssets ?? (await loadArtDirection(plan, workDir));
     const pictureTiming = createPictureTiming(plan);
-    const baseStage =
+    const baseStage = machineCutaway ? await createGpuCutaway(plan) :
       !pixelScore && (artwork || (plan.format === 'pixel-explainer' && plan.formatMapping))
         ? createCutawayStage(plan, artwork, drawPlate)
         : null;
     // Keep the selected artwork and camera; only their movement and accent follow the account clock.
-    const stage = baseStage && pictureTiming ? (out, scene, index, p, local, time, title) => {
+    const stage = baseStage && pictureTiming && !machineCutaway ? (out, scene, index, p, local, time, title) => {
       const timing = pictureTiming(index, local);
       out.save();
       const drawsOwnPlate = !artwork && drawPlate && !['cpu-instruction', 'gpu-parallel-lanes'].includes(plan.diagram);

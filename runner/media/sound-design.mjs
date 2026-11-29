@@ -1,3 +1,4 @@
+import { machineTreatment, cutawayFoley, mixCutawayFoley, renderCutawayScore } from './machine-score.mjs';
 import { createCueSheet } from './editor-cues.mjs';
 import { originalInstrumental } from './instrumental-score.mjs';
 
@@ -70,6 +71,7 @@ export function designSound(plan) {
   const gpu = plan.diagram === 'gpu-parallel-lanes',
     cpu = plan.diagram === 'cpu-instruction';
   const sheet = createCueSheet(plan);
+  if (machineTreatment(plan)) return {mode, score, cues:cutawayFoley(sheet.cues,mode,total)};
   if (sheet.cues.length) {
     const strength = mode === 'narration' ? 0.66 : 1;
     const specs = {
@@ -181,6 +183,7 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
   const pcm = new Float32Array(frames);
   const firstFrame = Math.round(start * sampleRate);
   for (const cue of cues) {
+    if (cue.machine) { mixCutawayFoley(pcm,cue,sampleRate,firstFrame); continue; }
     const origin = Math.round(cue.at * sampleRate),
       length = Math.ceil(cue.length * sampleRate);
     const localStart = Math.max(0, firstFrame - origin),
@@ -231,5 +234,6 @@ export function renderMusicBed(plan, sampleRate, start, frames, side) {
     if (!measuredMusic && plan.audioMode !== 'score') return null;
     if (['silent', 'no_track'].includes(evidence?.status)) return null;
   }
+  if (machineTreatment(plan)) return renderCutawayScore(plan, sampleRate, start, frames, side);
   return originalInstrumental(plan, sampleRate, start, frames, side);
 }

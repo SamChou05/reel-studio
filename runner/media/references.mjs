@@ -241,7 +241,7 @@ export async function inspectPublicPlayer(url, folder, launch = () => chromium.l
 
 // Only retrieve media URLs supplied by the known platform and on its own CDN.
 // Block redirects and cap streamed bytes so a shared URL cannot target local services.
-async function publicAsset(raw, type, folder) {
+async function publicAsset(raw, type, folder, withAudio = true) {
   if (typeof raw !== 'string') return null;
   const hosts =
     /(?:^|\.)(?:cdninstagram\.com|fbcdn\.net|tiktokcdn(?:-us|-eu)?\.com|tiktokv\.com|tiktokv\.us)$/i;
@@ -278,7 +278,7 @@ async function publicAsset(raw, type, folder) {
     destination = await mkdtemp(path.join(folder, 'asset-'));
     const local = path.join(destination, 'source');
     await writeFile(local, Buffer.concat(parts), { mode: 0o600 });
-    return await inspectLocalFile(local, folder);
+    return await inspectLocalFile(local, folder, withAudio);
   } catch {
     return null;
   } finally {
@@ -286,7 +286,7 @@ async function publicAsset(raw, type, folder) {
   }
 }
 
-async function inspectLocalFile(referencePath, folder) {
+async function inspectLocalFile(referencePath, folder, withAudio = true) {
   const source = path.resolve(referencePath),
     file = await stat(source);
   if (!file.isFile() || file.size === 0 || file.size > 96 * 1024 * 1024)
@@ -399,9 +399,9 @@ async function inspectLocalFile(referencePath, folder) {
     if (frames.length < 2 || times[frames.length - 1] < duration - interval - 0.25)
       throw new MediaError('invalid_attachment', 'Could not decode the full visual timeline of this clip.');
     const visual = await compileTimeline(frames, times.slice(0, frames.length), duration, framesDir);
-    const audio = await import('./reference-audio.mjs')
+    const audio = withAudio ? await import('./reference-audio.mjs')
       .then(({ analyzeAudio }) => analyzeAudio(source, folder))
-      .catch(() => ({ status: 'unavailable', description: 'Audio analysis was unavailable for this clip.' }));
+      .catch(() => ({ status: 'unavailable', description: 'Audio analysis was unavailable for this clip.' })) : null;
     return { ...visual, audio };
   }
   const destination = path.join(framesDir, 'still.jpg');
@@ -436,6 +436,15 @@ async function inspectLocalFile(referencePath, folder) {
       'The uploaded media could not be decoded. Try exporting it as MP4 or JPEG.'
     );
   return { duration, frames: [destination] };
+}
+
+// Restore the visual evidence of an older reference without paying for a second analysis.
+export async function captureSourceBoards({ url, referencePath, workDir }) {
+  if (referencePath) return (await inspectLocalFile(referencePath, workDir, false)).frames;
+  if (!url) return [];
+  const preview = await metadata(url);
+  const movie = await publicAsset(preview.video, 'video', workDir, false) || await inspectPublicPlayer(preview.player, workDir);
+  return movie?.frames || [];
 }
 
 export async function analyzeReference({ url = '', note = '', referencePath, workDir = tmpdir() }) {

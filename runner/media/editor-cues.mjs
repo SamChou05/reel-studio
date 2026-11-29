@@ -43,7 +43,7 @@ function actions(view, i, n, duration) {
 // Preserve the reference shot lengths. Across adjacent shots in the middle of a full GPU
 // explainer, follow the same packet rather than restarting a one-lane illustration on each cut.
 export function prepareGpuSequence(plan) {
-  if (plan?.gpuSequence || plan?.diagram !== 'gpu-parallel-lanes' || plan.visualMode !== 'pixel-score' ||
+  if (plan?.gpuSequence || plan?.diagram !== 'gpu-parallel-lanes' || (plan.visualMode !== 'pixel-score' && plan.visualTreatment !== 'machine-cutaway') ||
       plan.motionArc !== 'accelerating' || plan.scenes?.length < 5 || !plan.scenes?.every(s => s.presentation)) return plan;
   const edges = [0];
   for (const s of plan.scenes) edges.push(edges.at(-1) + s.duration);
@@ -78,7 +78,7 @@ export function usesPacing(plan) {
 }
 
 export function chipChoreography(plan) {
-  return plan.visualMode === 'pixel-score' && ['gpu-parallel-lanes', 'cpu-instruction'].includes(plan.diagram)
+  return (plan.visualMode === 'pixel-score' || (plan.visualTreatment === 'machine-cutaway' && plan.diagram === 'gpu-parallel-lanes')) && ['gpu-parallel-lanes', 'cpu-instruction'].includes(plan.diagram)
     && plan.scenes.some(s => actions(s.presentation?.view, 0, 2, s.duration).length);
 }
 
@@ -142,7 +142,8 @@ export function createCueSheet(plan) {
     tempo,
     plan.scenes.map((s) => [s.duration, s.presentation?.view || '']),
     ...(usesPacing(plan) && !chipChoreography(plan) ? ['paced-picture', proceduralPump(plan)] : []),
-    ...(plan.gpuSequence ? ['continuous-gpu-track', plan.gpuSequence] : [])
+    ...(plan.gpuSequence ? ['continuous-gpu-track', plan.gpuSequence] : []),
+    ...(plan.visualTreatment === 'machine-cutaway' ? [plan.visualTreatment] : [])
   ]);
   const stored = plan.editorCues;
   if (
@@ -159,6 +160,29 @@ export function createCueSheet(plan) {
   const mapped = chipChoreography(plan);
   const paced = !mapped && usesPacing(plan);
   const pump = paced && proceduralPump(plan);
+  const views = plan.scenes.map(s => s.presentation?.view);
+  const hasCutawayStory = views.includes('cutaway') && views.some(v => ['dispatch','memory'].includes(v)) &&
+    views.some(v => ['lanes','one-lane'].includes(v)) && views.includes('payoff');
+  const machine = !hasCutawayStory && plan.diagram === 'gpu-parallel-lanes' && plan.visualTreatment === 'machine-cutaway';
+  const cutawayEvents = machine ? [
+    ['hook',0.025],['cooler-unlatch',0.13],['cooler-lift',0.2],
+    ['packet-launch',0.30],['packet-launch',0.39],['packet-launch',0.48],['packet-launch',0.56],
+    ['lane-ignite',0.64],['compute',0.73],['output-write',0.82],['output-write',0.855],
+    ['output-write',0.88],['output-write',0.9],['pixel-reveal',0.945]
+  ] : [];
+  const counts = {};
+  let previousTick = -1;
+  const machineCues = cutawayEvents.map(([event,position]) => {
+    const target = duration * position * VIDEO_FPS;
+    const tick = clock.stepFrames.reduce((best, f, i) => i > previousTick && f < duration * VIDEO_FPS &&
+      (best < 0 || Math.abs(f - target) < Math.abs(clock.stepFrames[best] - target)) ? i : best, -1);
+    if (tick < 0) return null;
+    previousTick = tick;
+    const index = counts[event] || 0;
+    counts[event] = index + 1;
+    const frame = clock.stepFrames[tick];
+    return {event,index,tick,frame,at:frame/VIDEO_FPS,label:labels[event]};
+  }).filter(Boolean);
   const scenes = [],
     cues = [];
   let start = 0;
@@ -169,8 +193,15 @@ export function createCueSheet(plan) {
     const row = { index: i, startFrame, endFrame, cues: [] };
     let recipe = mapped ? actions(scene.presentation?.view, i, plan.scenes.length, scene.duration)
       : paced && !pump ? [{event: 'shot-emphasis', position: 0.36, index: 0}] : [];
+    if (machine) {
+      recipe = [];
+      for (const event of machineCues.filter(c => c.frame >= startFrame && c.frame < endFrame)) {
+        const cue = {...event, sceneIndex:i, anticipationFrame:Math.max(startFrame,event.frame-3)};
+        row.cues.push(cue); cues.push(cue);
+      }
+    }
     const track = plan.gpuSequence?.track;
-    if (track && i >= track.first && i < track.end) {
+    if (!machine && track && i >= track.first && i < track.end) {
       // Select all four contacts on the full transport before assigning them to a shot.
       // They retain the same packet and index after a model-authored shot boundary.
       const positions = [0.04, 0.34, 0.59, 0.82];
@@ -190,11 +221,11 @@ export function createCueSheet(plan) {
         row.cues.push(cue); cues.push(cue);
       }
     }
-    if (i === plan.gpuSequence?.combinedPayoff) {
+    if (!machine && i === plan.gpuSequence?.combinedPayoff) {
       recipe = [0.05, 0.16, 0.25, 0.34].map((position,index) => ({event:'output-write', index, position}));
       recipe.push({event:'pixel-reveal', index:0, position:0.63});
     }
-    if (track && i === track.end && scene.presentation.view === 'lanes') {
+    if (!machine && track && i === track.end && scene.presentation.view === 'lanes') {
       recipe = [{ event: 'compute', index: 0, position: 0.19 }];
     }
     if (pump) {

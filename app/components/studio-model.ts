@@ -70,6 +70,7 @@ export type Source = {
   message: string;
 };
 export type Draft = {
+  supportsGpuTreatment?: boolean;
   preferencesUsed?: { dimension: string; preference: string }[];
   soundMarks?: { at: number; label: string }[];
   parentId?: string;

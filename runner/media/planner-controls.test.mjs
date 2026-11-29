@@ -212,3 +212,12 @@ test('an ordinary account with an unrelated visual topic and observed preference
   assert.equal(plan.format, 'animated-illustration');
   for (const key of ['visualMode', 'soundPreference', 'motionArc']) assert.equal(Object.hasOwn(plan,key), false);
 });
+
+test('a physical GPU treatment carries the matching scene renderer when the model calls the artwork original', async () => {
+  const model = fakePlanner({diagram: 'original', visualTreatment: 'machine-cutaway'});
+  const plan = await planDraft({account:{name:'Chip workshop',about:'Original pixel-art machines'}, reference,
+    direction:'GPUs', revisionDirection:'Open up a physical GPU on a workbench.', ask:model.ask});
+  assert.equal(plan.diagram,'gpu-parallel-lanes');
+  assert.equal(plan.visualTreatment,'machine-cutaway');
+  model.verify();
+});

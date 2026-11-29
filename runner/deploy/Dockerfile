@@ -23,6 +23,7 @@ COPY *.mjs ./
 COPY media/*.mjs media/
 COPY media/audio-tags.py media/
 COPY media/fonts/ media/fonts/
+COPY media/assets/ media/assets/
 
 USER node
 RUN node --input-type=module -e "await import('./media/index.mjs')" \

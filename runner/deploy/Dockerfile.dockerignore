@@ -7,3 +7,6 @@
 !/media/fonts/
 !/media/fonts/*.ttf
 !/media/fonts/OFL.txt
+!/media/assets/
+!/media/assets/*.png
+!/media/audio-tags.py

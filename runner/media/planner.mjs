@@ -394,7 +394,7 @@ const pixelMark = record({
 const pixelScene = record({ ...scene.properties, narration: str, marks: array(pixelMark) });
 const technicalNotes = {
   'gpu-parallel-lanes':
-    'Four shots teach the GPU itself. (1) Lift the cooler on an original graphics card to reveal the GPU chip and its neighboring memory. (2) The cutaway shows a bank of execution lanes; for suitable work, many data items can take the same instruction. (3) In a simplified example, four independent inputs 1, 2, 3, 4 each take the same calculation: double the input and add one. (4) The four outputs 3, 5, 7, 9 go to separate destinations. This is data parallelism. Avoid exact core counts, brand specifics, one-thread-per-permanent-core claims, or claims that every program runs faster. Grounding: NVIDIA CUDA Programming Guide, programming model and independent thread blocks.',
+    'For the diagram treatment, four shots teach the GPU itself. (1) Lift the cooler on an original graphics card to reveal the GPU chip and its neighboring memory. (2) The cutaway shows a bank of execution lanes; for suitable work, many data items can take the same instruction. (3) In a simplified example, four independent inputs 1, 2, 3, 4 each take the same calculation: double the input and add one. (4) The four outputs 3, 5, 7, 9 go to separate destinations. This is data parallelism. Avoid exact core counts, brand specifics, one-thread-per-permanent-core claims, or claims that every program runs faster. Grounding: NVIDIA CUDA Programming Guide, programming model and independent thread blocks.',
   'cpu-instruction':
     'Four shots show a CPU following ONE addition instruction, as an illustrative path inside one core, not a claim that CPUs have only one core or operate one instruction at a time. (1) A physical processor package opens, revealing a die with multiple blocks; trace a single instruction inside one core. (2) Fetch one ADD R3, R1, R2 instruction from the instruction cache and deliver it to the decoder. (3) Decode ADD, read the values two and three from registers R1 and R2, and route them to the arithmetic logic unit. (4) The ALU adds them, then writes five back to register R3. Use short, lively sentences, introduce terms in plain language, and keep code off the spoken track if plain words work. Grounding: Arm Cortex-M3 pipeline datasheet, instruction decode and register read, execute stage ALU and write back.',
   'peristaltic-pump': [
@@ -440,13 +440,16 @@ function pixelBrief(account, input, sources) {
   if (/gradient[\s‑–-]+descent/i.test(requested)) choices.push('gradient-descent');
   return {
     referenceStyle,
+    supportsMachineCutaway: choices.includes('gpu-parallel-lanes'),
     schema: record({
       title: str,
       caption: str,
       diagram: enumeration(...choices),
+      ...(choices.includes('gpu-parallel-lanes') ? { visualTreatment: enumeration('diagram', 'machine-cutaway') } : {}),
       scenes: array(pixelScene)
     }),
     direction: [
+      ...(choices.includes('gpu-parallel-lanes') ? ['For a GPU, visualTreatment machine-cutaway is a full-frame pixel-art workshop film: start with the image on an active monitor and the physical graphics card responsible for it, move through the cooler and copper board into the die, then back to the changing image. This treatment preserves the tactile identity of the card; use it for physical/exploded-view references, especially when a creator says the prior diagram lost the original feel. Titles are short, motivated by what is happening. Use diagram for schematic or equation-led instructions and other subjects. The machine-cutaway treatment has its own working GPU simulation even if you describe its scenes as original illustrations. Avoid reciting a fixed arithmetic example if the chosen story is how the card draws a frame. Describe the actual shot, not an instruction to the editor.'] : []),
       'Choose the actual rendering vocabulary with diagram. Select standard for ordinary vector illustrations. Select original or a named working diagram for chunky pixel graphics or a technical illustrated cutaway. Decide using the actual owner direction, active visual preferences and reference styling, in that order. A mention of screen pixels or graphics hardware as the topic is insufficient. For standard scenes, use the ordinary composition instructions, with narration and marks as requested in the schema; the following pixel-explainer constraints apply ONLY to a non-standard diagram.',
       (input.reference.formatBlueprint
         ? 'Make a technically precise original pixel-art explainer following the supplied source beat map. '
@@ -510,7 +513,7 @@ export async function askCodex(instruction, schema, images = []) {
       '--output-last-message',
       output
     ];
-    for (const file of images.slice(0, 3)) args.push('--image', path.resolve(file));
+    for (const file of images.slice(0, 4)) args.push('--image', path.resolve(file));
     args.push('-');
     const allowedEnv = [
       'PATH',
@@ -628,6 +631,8 @@ export async function describeFrames(frames, timeline, audioEvidence) {
 export async function planDraft({
   reference,
   previousCut,
+  previousBoard,
+  requestedTreatment,
   account,
   preferences = [],
   note = '',
@@ -690,7 +695,13 @@ export async function planDraft({
   };
   const sources = directionSources(input, active, account.visualMode);
   const diagramOptions = pixelBrief(accountBrief, input, sources);
+  const sourceBoards = (reference.frames || []).slice(0, 3);
+  const pinnedTreatment = diagramOptions?.supportsMachineCutaway &&
+    ['machine-cutaway', 'diagram'].includes(requestedTreatment) ? requestedTreatment : null;
   const task = [
+    ...(pinnedTreatment ? ['The owner selected this cut’s visual treatment in the editor: ' + pinnedTreatment + '. Build its storyboard and copy for that treatment.'] : []),
+    ...(sourceBoards.length ? ['The original reference occupies the first ' + sourceBoards.length + ' image(s), sampled chronologically. Inspect its use of space, environment, palette, viewpoint, lettering, transitions and payoff. Ignore website/player controls overlaid on captured images. Carry across those relationships using original imagery of the new subject.'] : []),
+    ...(previousBoard ? ['The LAST image is a 3-by-3 board from the actual previous output in playback order. Compare it directly with the source evidence. Use the owner’s feedback to decide which visual choices to change. This last board is not the original reference.'] : []),
     ...(previousCut
       ? [
           'This is a revision of the supplied previousCut. Use its edited title, caption, visible scene sequence, timing, framing, visual treatment and sound as your starting cut. Keep those choices where compatible, and apply the current revisionDirection wherever it requests a change. The previous cut is context for this edit, not a permanent account preference.'
@@ -729,18 +740,23 @@ export async function planDraft({
         creativeControls: controlSchema(sources)
       })
     : shotSchema;
-  const result = await ask(task, schema, reference.frames || []);
+  const result = await ask(task, schema, [...sourceBoards, ...(previousBoard ? [previousBoard] : [])]);
   const controls = directedControls(result.creativeControls, sources);
   const visualRequest =
     controls.visualMode || (controlOptions.visualMode.includes(account.visualMode) ? account.visualMode : '');
   const pixel =
-    visualRequest === 'pixel-score' ||
+    pinnedTreatment === 'machine-cutaway' || visualRequest === 'pixel-score' ||
     Boolean(
       diagramOptions &&
         result.diagram !== 'standard' &&
         (diagramOptions.referenceStyle || visualRequest === 'illustrated')
     );
-  const diagram = pixel && (!result.diagram || result.diagram === 'standard') ? 'original' : result.diagram;
+  // The presentation is chosen separately from the simulation. A physical card can be
+  // described as an original illustration by the model and still needs the physical stage.
+  const machineCutaway = pinnedTreatment === 'machine-cutaway' || (!pinnedTreatment &&
+    pixel && diagramOptions?.supportsMachineCutaway && result.visualTreatment === 'machine-cutaway' && visualRequest !== 'illustrated');
+  const diagram = machineCutaway ? 'gpu-parallel-lanes'
+    : pixel && (!result.diagram || result.diagram === 'standard') ? 'original' : result.diagram;
   if (!Array.isArray(result.scenes) || result.scenes.length < (blueprint ? 1 : 2))
     throw new MediaError('plan_invalid', 'The model returned too few scenes. Retry the draft.');
   if (
@@ -835,6 +851,7 @@ export async function planDraft({
     format: pixel ? 'pixel-explainer' : 'animated-illustration',
     ...(pixel ? { diagram } : {}),
     ...controls,
+    ...(machineCutaway ? { visualTreatment: 'machine-cutaway', visualMode: 'pixel-score' } : {}),
     title: text(result.title, 100) || scenes[0].headline,
     caption: text(result.caption, 1200),
     handle: text(account.handle || account.name, 65),
