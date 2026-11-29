@@ -2,7 +2,7 @@
 // flight time. Only sideways speed varies, so its landing is a linear function.
 const fps = 24;
 const originalDuration = 28.125;
-const speeds = [0.85, 0.12, 0.68, 0.25, 0.91, 0.15, 0.74, 0.3, 0.86, 0.19, 0.69, 0.33, 0.94, 0.08];
+const speeds = [0.8, 0.12, 0.68, 0.25, 0.91, 0.15, 0.74, 0.3, 0.86, 0.19, 0.69, 0.33, 0.94, 0.08];
 const testSpeed = 0.57;
 const learningRate = 0.5;
 const predict = (weights, speed) => weights.bias + weights.gain * speed;
@@ -45,7 +45,9 @@ const cycleStart = 15.85;
 const cycleEnd = 23.85;
 
 function trainingData() {
-  let weights = { bias: 0.29, gain: 0.03 };
+  // The first miss spans exactly 40% of the track, including at the whole
+  // percent precision shown to viewers. Its squared loss is exactly 0.16.
+  let weights = { bias: 0.3, gain: 0.06 };
   function observe(speed, iteration, learn) {
     const before = weights;
     const guess = predict(before, speed);

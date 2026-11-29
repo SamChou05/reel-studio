@@ -757,7 +757,7 @@ function readNumber(n) {
 function stripCard(c, segments, y = 484) {
   c.font = 'bold 12px Barlow, sans-serif';
   const widths = segments.map((s) =>
-      Math.max(58, c.measureText(s.label).width + 12, c.measureText(s.value).width + 28)
+      Math.max(s.minWidth ?? 58, c.measureText(s.label).width + 12, c.measureText(s.value).width + 28)
     ),
     w = widths.reduce((a, b) => a + b, 0),
     left = (W - w) / 2;
@@ -782,6 +782,8 @@ function stripCard(c, segments, y = 484) {
 }
 const pct = (n) => Math.round(n * 100) + '%';
 const roverWidth = 104;
+const dockX = 98;
+const dockLens = { cx: 45, cy: 338, z: 2.45 };
 const planeY = floor - 44;
 const closePulse = (time, event, width) => {
   const t = (time - event) / width;
@@ -940,7 +942,7 @@ function worldLens(state, time, clock) {
     a = playX(e.actual);
   switch (shot.id) {
     case 'hook': {
-      if (time < clock('launch')) return { cx: 45, cy: 338, z: 2.45 };
+      if (time < clock('launch')) return dockLens;
       if (time < clock('predict')) {
         const f = between(time, clock('launch'), clock('predict'));
         return { cx: mix(58, 125, ease(f)), cy: mix(317, 296, ease(f)), z: mix(2.12, 1.29, ease(f)) };
@@ -973,9 +975,9 @@ function worldLens(state, time, clock) {
       return { cx: playX(e.guess) + 3, cy: 361, z: mix(2.18, 2.63, ease(p)) };
     case 'loop':
       return {
-        cx: mix(playX(e.guess), 45, ease(p * 0.98)),
-        cy: mix(364, 338, ease(p)),
-        z: mix(1.7, 2.45, ease(p))
+        cx: mix(playX(e.guess) + 3, dockLens.cx, state.dockProgress),
+        cy: mix(361, dockLens.cy, state.dockProgress),
+        z: mix(2.63, dockLens.z, state.dockProgress)
       };
     default:
       return { cx: 172, cy: 338, z: 1.1 };
@@ -1034,7 +1036,7 @@ function playScene(c, art, scenery, state, time, timeline, clock) {
     impact = 0,
     drive = 0;
   if (id === 'hook') {
-    position = mix(98, guess, ease(between(time, clock('launch'), clock('predict'))));
+    position = mix(dockX, guess, ease(between(time, clock('launch'), clock('predict'))));
     flight = between(time, clock('launch'), clock('miss'));
     landed = time >= clock('miss');
     impact = closePulse(time, clock('miss'), 0.3);
@@ -1063,7 +1065,8 @@ function playScene(c, art, scenery, state, time, timeline, clock) {
     caught = true;
     impact = closePulse(time, clock('catch'), 0.33);
   } else if (id === 'loop') {
-    position = guess;
+    position = mix(guess, dockX, state.dockProgress);
+    drive = -17 * Math.sin(Math.PI * state.dockProgress);
     flight = 0;
   }
   const { cx, cy, z } = worldLens(state, time, clock);
@@ -1080,7 +1083,7 @@ function playScene(c, art, scenery, state, time, timeline, clock) {
   }
   // The release position is fixed; every star traverses the same-height landing plane.
   // The shortened training montage compresses playback of successive complete examples.
-  const mouth = launcher(c, art, flight < 0.04 ? Math.sin(clamp(p * 5) * Math.PI) : 0).mouth;
+  const mouth = launcher(c, art, flight < 0.04 && id !== 'loop' ? Math.sin(clamp(p * 5) * Math.PI) : 0).mouth;
   const dip = caught ? Math.sin(clamp(p * 5.3) * Math.PI) * 5.2 : 0;
   rover(c, art, position, -dip, drive);
   const resting = planeY + 35;
@@ -1098,6 +1101,23 @@ function playScene(c, art, scenery, state, time, timeline, clock) {
           i % 2 ? cream : amber
         );
       }
+    }
+  } else if (id === 'loop') {
+    // Let the caught star descend into the collection bin as the rover drives back.
+    // The chassis conceals the star below the front basket wire.
+    const stored = ease(between(state.dockProgress, 0.10, 0.72));
+    if (stored < 1) {
+      c.save();
+      c.beginPath();
+      c.rect(position - roverWidth / 2, 0, roverWidth, floor - 26);
+      c.clip();
+      caughtStar(c, art, position + actual - guess, planeY - 3 + 47 * stored, time, position);
+      c.restore();
+    }
+    // A new star enters the launcher from behind its copper mouth.
+    const loaded = ease(between(state.dockProgress, 0.35, 0.86));
+    if (loaded > 0) {
+      goldStar(c, mouth[0] - 8 * (1 - loaded), mouth[1] + 6 * (1 - loaded), 13.7 * loaded, 0);
     }
   } else if (id === 'retry') {
     // This is a replay of a labeled example: an outline marks its remembered answer.
@@ -1292,15 +1312,20 @@ function playScene(c, art, scenery, state, time, timeline, clock) {
       ],
       484
     );
-  if (id === 'compare' && time >= clock('gap'))
+  if (id === 'compare' && time >= clock('gap')) {
+    const distance = Math.abs(e.error), fraction = readNumber(distance);
+    const equation = fraction + ' × ' + fraction + ' = ' + readNumber(e.loss);
+    c.font = '16px Bevan, sans-serif';
+    const minWidth = Math.ceil(c.measureText(equation).width) + 18;
     stripCard(
       c,
       [
-        { label: 'MISS · TRACK WIDTH', value: pct(Math.abs(e.error)), color: '#ffc78d' },
-        { label: 'SQUARED LOSS', value: readNumber(e.loss), color: cream }
+        { label: 'MISS DISTANCE', value: pct(distance), color: '#ffc78d' },
+        { label: 'SQUARED LOSS', value: equation, minWidth, color: cream }
       ],
       502
     );
+  }
   if (id === 'retry')
     stripCard(
       c,
@@ -1362,8 +1387,22 @@ export async function createModelTraining(plan) {
   const clock = (event, index = 0) =>
     timeline.cues.find((cue) => cue.event === event && cue.index === index)?.at ?? 0;
   return (out, _scene, _index, _progress, _local, time, openingTitle) => {
-    const state = trainingShotAt(timeline, time),
-      { shot } = state;
+    let state = trainingShotAt(timeline, time);
+    if (state.shot.id === 'loop') {
+      const { startFrame, endFrame } = state.shot;
+      const length = endFrame - startFrame;
+      const openingHold = Math.max(1, Math.min(7, Math.round(length / 3)));
+      const returnFrames = Math.max(1, length - openingHold);
+      const localFrame = Math.floor(time * timeline.fps + 1e-7) - startFrame;
+      if (localFrame >= returnFrames) {
+        // Reuse the exact edited opening, including title, HUD and all component poses.
+        time = 0;
+        state = trainingShotAt(timeline, time);
+      } else {
+        state.dockProgress = ease(localFrame / Math.max(1, returnFrames - 1));
+      }
+    }
+    const { shot } = state;
     c.save();
     c.imageSmoothingEnabled = false;
     c.lineJoin = 'bevel';

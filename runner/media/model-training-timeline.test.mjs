@@ -4,6 +4,15 @@ import { trainingTimeline, trainingShotAt } from './model-training-timeline.mjs'
 
 test('training updates improve the labeled guess and the last prediction is made with frozen weights', () => {
   const { examples, test: heldOut } = trainingTimeline();
+  const first = examples[0];
+  const displayedPosition = (position) => Math.round(position * 100);
+  // A beginner should get the same miss from subtracting the marks in the picture.
+  for (const guess of [first.guess, first.nextGuess]) {
+    assert.equal(
+      displayedPosition(first.actual) - displayedPosition(guess),
+      displayedPosition(first.actual - guess)
+    );
+  }
   for (const [index, ex] of examples.entries()) {
     if (index) assert.deepEqual(ex.before, examples[index - 1].after);
     assert.ok(Math.abs(ex.nextGuess - ex.actual) < Math.abs(ex.error));
