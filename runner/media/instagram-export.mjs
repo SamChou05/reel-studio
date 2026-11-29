@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { command, ffmpeg, MediaError } from './process.mjs';
 
-const instagramAudioOptions = ['-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2'];
+const instagramAudioOptions = ['-c:a', 'aac', '-ar', '48000', '-ac', '2'];
 
 function invalid() {
   return new MediaError('instagram_media_invalid', 'The stored draft is not a readable Instagram video.');
@@ -150,7 +150,7 @@ export function inspectInstagramMp4(bytes) {
   };
 }
 
-export async function encodeInstagramAudio(inputFile, output, seconds) {
+export async function encodeInstagramAudio(inputFile, output, seconds, bitrate = 128000) {
   const input = inputFile ? ['-i', inputFile] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'];
   await command(
     ffmpeg,
@@ -163,6 +163,7 @@ export async function encodeInstagramAudio(inputFile, output, seconds) {
       '-map',
       '0:a:0',
       ...instagramAudioOptions,
+      '-b:a', String(bitrate),
       '-t',
       String(seconds),
       '-y',
@@ -170,6 +171,21 @@ export async function encodeInstagramAudio(inputFile, output, seconds) {
     ],
     { timeout: 120000 }
   );
+}
+
+export async function muxInstagramSoundtrack(picture, inputFile, encoded, output, seconds) {
+  let bitrate = 128000;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await encodeInstagramAudio(inputFile, encoded, seconds, bitrate);
+    await finalizeInstagramMp4(picture, encoded, output);
+    const info = inspectInstagramMp4(await readFile(output));
+    if (info.audioCompatible) return;
+    if (!(info.audioBitrate > 128000)) break;
+    // FFmpeg AAC can overshoot its target on dense stereo. Correct its measured
+    // average while keeping the stream-copy mux's 128 kb/s delivery descriptor.
+    bitrate = Math.floor(bitrate * 127500 / info.audioBitrate);
+  }
+  throw new MediaError('instagram_audio_invalid', 'The AAC track could not be encoded at the supported delivery bitrate.');
 }
 
 export async function finalizeInstagramMp4(picture, audio, output) {
@@ -216,16 +232,10 @@ export async function prepareInstagramVideo(video, workDir) {
     const original = join(temp, 'source.mp4'),
       output = join(temp, 'ready.mp4');
     await writeFile(original, video, { mode: 0o600 });
-    let audio = original;
     if (!info.audioCompatible) {
-      audio = join(temp, 'sound.m4a');
-      await encodeInstagramAudio(
-        info.hasAudio ? original : null,
-        audio,
-        Math.min(info.audioDuration || info.duration, info.duration)
-      );
-    }
-    await finalizeInstagramMp4(original, audio, output);
+      await muxInstagramSoundtrack(original, info.hasAudio ? original : null, join(temp, 'sound.m4a'), output,
+        Math.min(info.audioDuration || info.duration, info.duration));
+    } else await finalizeInstagramMp4(original, original, output);
     return await readFile(output);
   } finally {
     await rm(temp, { recursive: true, force: true });

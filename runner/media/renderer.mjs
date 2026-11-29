@@ -1,4 +1,4 @@
-import { encodeInstagramAudio, finalizeInstagramMp4 } from './instagram-export.mjs';
+import { muxInstagramSoundtrack, inspectInstagramMp4 } from './instagram-export.mjs';
 import { prepareGpuSequence } from './editor-cues.mjs';
 import { createPictureTiming, emphasizePicture } from './pixel-motion.mjs';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
@@ -15,6 +15,8 @@ import { createGpuCooling } from './gpu-cooling.mjs';
 import { createModelTraining } from './model-training-picture.mjs';
 import {loadArtDirection} from './art-direction.mjs';
 import { designSound, mixOriginalCues, renderMusicBed } from './sound-design.mjs';
+import { recordedMusicBed } from './recorded-bed.mjs';
+import { soundtrackFor } from './training-soundtracks.mjs';
 
 const W = 720,
   H = 1280,
@@ -438,10 +440,31 @@ function scoreSample(t, boundaries) {
   const pad = (Math.sin(2 * Math.PI * root * t) + 0.4 * Math.sin(2 * Math.PI * root * 1.5 * t)) * 0.022;
   return (chime + pad) * Math.min(1, phase / 0.06);
 }
-export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0) {
-  const sound = designSound(plan);
-  const sampleRate = 24000,
-    boundaries = [];
+export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0, assets) {
+  let sound = designSound(plan);
+  const soundtrack = soundtrackFor(plan);
+  let sampleRate = sound.score && soundtrack?.asset ? 48000 : 24000;
+  const audibleDuration = full - trimStart - trimEnd;
+  let frames = Math.ceil(audibleDuration * sampleRate);
+  let side = sound.score ? new Float32Array(frames) : undefined;
+  let musicBed, fallbackSoundtrack;
+  if (sound.score && soundtrack?.asset) {
+    try {
+      musicBed = await recordedMusicBed({ plan, dir, full, start: trimStart, frames, rate: sampleRate, side, assets });
+    } catch {
+      if (plan.soundtrackSelected) {
+        throw new MediaError('music_unavailable', soundtrack.label + ' is unavailable on this runner. Update its music assets and retry, or choose the original score.');
+      }
+      fallbackSoundtrack = plan.trainingSoundtrack;
+      plan = { ...plan, trainingSoundtrack: 'original' };
+      sound = designSound(plan);
+      sampleRate = 24000;
+      frames = Math.ceil(audibleDuration * sampleRate);
+      side = sound.score ? new Float32Array(frames) : undefined;
+    }
+  }
+  musicBed ??= sound.score ? renderMusicBed(plan, sampleRate, trimStart, frames, side) : null;
+  const boundaries = [];
   let position = 0;
   plan.scenes.forEach((s) => {
     boundaries.push(position);
@@ -499,9 +522,8 @@ export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0) 
       /* System speech is optional; the original instrumental track is portable. */
     }
   }
-  const frames = Math.ceil((full - trimStart - trimEnd) * sampleRate);
-  const side = sound.score ? new Float32Array(frames) : undefined;
-  const musicBed = sound.score ? renderMusicBed(plan, sampleRate, trimStart, frames, side) : null;
+  if (plan.visualTreatment === 'model-training' && plan.trainingSoundtrack === 'speech-only' && !voices.length)
+    throw new MediaError('narration_unavailable', 'This runner could not produce the requested speech track. Enable its narration voice and retry.');
   const channels = musicBed ? 2 : 1;
   const audio = Buffer.alloc(44 + frames * channels * 2);
   audio.write('RIFF');
@@ -546,6 +568,7 @@ export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0) 
   return {
     output,
     channels,
+    ...(fallbackSoundtrack ? { fallbackSoundtrack } : {}),
     kind:
       sound.mode === 'quiet'
         ? 'quiet'
@@ -554,9 +577,28 @@ export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0) 
             ? 'narration-and-score'
             : 'narration-and-effects'
           : sound.score
-            ? 'original-score'
+            ? soundtrackFor(plan)?.asset ? 'recorded-score' : 'original-score'
             : 'original-effects'
   };
+}
+
+export async function remixTrainingSoundtrack({ plan, workDir, outputPath, picture, trimStart = 0, trimEnd = 0 }) {
+  if (plan.visualTreatment !== 'model-training') throw new MediaError('plan_invalid', 'Choose a model-training draft for the soundtrack comparison.');
+  const full = plan.scenes.reduce((total, scene) => total + scene.duration, 0);
+  const duration = full - trimStart - trimEnd;
+  const stored = inspectInstagramMp4(picture);
+  if (duration < 0.5 || Math.abs(stored.duration - duration) > 0.15)
+    throw new MediaError('picture_changed', 'The saved video length does not match the reviewed trim. Reopen its latest draft.');
+  const scratch = await mkdtemp(path.join(workDir, 'soundtrack-'));
+  try {
+    const source = path.join(scratch, 'picture.mp4'), encoded = path.join(scratch, 'audio.m4a');
+    await writeFile(source, picture, { mode: 0o600 });
+    const mix = await composeAudio(plan, scratch, full, trimStart, trimEnd);
+    await muxInstagramSoundtrack(source, mix.output, encoded, outputPath, stored.duration);
+    return { outputPath, duration, audio: mix.kind };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 export async function renderDraft({
@@ -703,15 +745,15 @@ export async function renderDraft({
       throw new MediaError('render_failed', 'The MP4 encoder could not complete the draft.');
     const ready = path.join(temp, 'ready.mp4');
     const encodedAudio = path.join(temp, 'sound.m4a');
-    await encodeInstagramAudio(audio.output, encodedAudio, duration);
-    await finalizeInstagramMp4(temporary, encodedAudio, ready);
+    await muxInstagramSoundtrack(temporary, audio.output, encodedAudio, ready, duration);
     await rename(ready, output);
     return {
       outputPath: output,
       duration: Number(duration.toFixed(3)),
       width: W,
       height: H,
-      audio: audio.kind
+      audio: audio.kind,
+      ...(audio.fallbackSoundtrack ? { fallbackSoundtrack: audio.fallbackSoundtrack } : {})
     };
   } finally {
     if (encoder && encoder.exitCode === null) encoder.kill('SIGKILL');

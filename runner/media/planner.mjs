@@ -6,6 +6,7 @@ import { selectSound } from './sound-design.mjs';
 import { coolingBrief, coolingCopy, ownerRequestedCooling } from './gpu-cooling-brief.mjs';
 import { isTrainingAccount, ownerRequestedTraining } from './model-training-topic.mjs';
 import { trainingBrief, trainingCopy } from './model-training-brief.mjs';
+import { defaultTrainingSoundtrack } from './training-soundtracks.mjs';
 
 const str = { type: 'string' };
 const number = { type: 'number' };
@@ -893,7 +894,7 @@ export async function planDraft({
     format: pixel ? 'pixel-explainer' : 'animated-illustration',
     ...(pixel ? { diagram } : {}),
     ...controls,
-    ...(training ? { visualTreatment: 'model-training', visualMode: 'pixel-score', summary: text(result.summary, 420) }
+    ...(training ? { visualTreatment: 'model-training', visualMode: 'pixel-score', trainingSoundtrack: defaultTrainingSoundtrack, summary: text(result.summary, 420) }
       : cooling ? { visualTreatment: 'gpu-cooling', visualMode: 'pixel-score', summary: text(result.summary, 420) }
       : machineCutaway ? { visualTreatment: 'machine-cutaway', visualMode: 'pixel-score' }
       : pinnedTreatment === 'diagram' ? { visualMode: 'pixel-score' } : {}),

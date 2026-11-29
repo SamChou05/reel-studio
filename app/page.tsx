@@ -426,6 +426,7 @@ export default function Home() {
                       {accountLabel(a)}
                       <span>·</span>
                       {shortDate(d.createdAt)}
+                      {d.soundtrackLabel && <><span>·</span>{d.soundtrackLabel}</>}
                     </span>
                     <strong className="entry-title">
                       {d.title || 'Untitled draft'}

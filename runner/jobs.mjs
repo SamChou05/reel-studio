@@ -257,19 +257,24 @@ export async function performJob({
       });
       plan = { ...plan, artDirection };
     }
-    if (plan.visualMode === 'pixel-score' || usesPacing(plan)) {
+    const soundtrackPicture = job.draft.soundtrackBaseMediaId;
+    if (!soundtrackPicture && (plan.visualMode === 'pixel-score' || usesPacing(plan))) {
       plan = prepareGpuSequence(plan);
       plan = { ...plan, editorCues: createCueSheet(plan) };
     }
     const overlayTitle = job.draft.plan && job.draft.title !== plan.title ? job.draft.title : undefined;
-    const rendered = await media.renderDraft({
+    const options = {
       plan,
       workDir,
       outputPath: join(workDir, 'draft.mp4'),
       trimStart: job.draft.trimStart || 0,
       trimEnd: job.draft.trimEnd || 0,
       overlayTitle,
-    });
+    };
+    const rendered = soundtrackPicture
+      ? await media.remixTrainingSoundtrack({ ...options, picture: await studio.media(soundtrackPicture) })
+      : await media.renderDraft(options);
+    if (rendered.fallbackSoundtrack) plan = { ...plan, trainingSoundtrack: 'original', unavailableSoundtrack: rendered.fallbackSoundtrack };
     const video = await readFile(rendered.outputPath);
     if (video.length > 32 * MIB) throw new Error('The rendered MP4 exceeds the 32 MiB workspace limit.');
     const { mediaId } = await studio.upload(job, video);

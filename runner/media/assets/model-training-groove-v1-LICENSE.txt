@@ -1,0 +1,12 @@
+Arcade groove — soundtrack edit for Reel Studio
+
+Music: "nes_07-jazz" by Phillip Miller (redactionary / pmiller).
+Source: Free NES Music Pack (2019), https://opengameart.org/content/free-nes-music-pack
+License: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+Source recording: nes_07-jazz.wav
+Source recording SHA-256: 6a1fa62653a1149d369775fa42e2187632de0f4aeb195df784830163b01d209c
+
+This edit rearranges the recording along FamiTracker phrase boundaries.
+Four phrases speed up with the rover while preserving the original pitches.
+The music pauses before the catch and returns with the original closing cadence.
+The mono recording has been adapted to stereo.

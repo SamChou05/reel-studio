@@ -1,0 +1,14 @@
+Level 3 — Juhani Junkala (SubspaceAudio)
+
+This stereo master uses the composer's recording “Level 3,” published in the collection “5 Chiptunes (Action)” on 17 April 2016. The original WAV is named “Juhani Junkala [Retro Game Music Pack] Level 3.wav.” It is the only musical recording in this bed.
+
+The author released the composition and recording under Creative Commons CC0 1.0 Universal. Credit is optional. A courtesy credit for the finished video is “Music: Level 3 by Juhani Junkala (SubspaceAudio), edited for this film.”
+
+Composer's release and license declaration
+https://opengameart.org/content/5-chiptunes-action
+CC0 1.0 Universal public domain dedication
+https://creativecommons.org/publicdomain/zero/1.0/
+Composer's downloadable release, including INFO.txt
+https://opengameart.org/sites/default/files/5%20Action%20Chiptunes%20By%20Juhani%20Junkala.zip
+
+Reel Studio selected and edited portions of the published stereo performance, reshaped the tempo while retaining pitch, inserted a short rest before the catch and set a single program gain. Source archive SHA-256 ea189990c0fb9a700187ccc740eda72400341a082305a163867467d96346460d. Original Level 3 WAV SHA-256 c30ae8521119deefd0e22224310e45c07ca726c20760dd93e64e02b9b59a8e6c.

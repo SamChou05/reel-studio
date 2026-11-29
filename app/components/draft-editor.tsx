@@ -13,6 +13,7 @@ import {
   accountLabel,
 } from './studio-model';
 import type { RunAction } from './forms';
+import { trainingSoundtracks } from '../../runner/media/training-soundtracks.mjs';
 
 const initialEdits = (d: Draft) => ({
   title: d.title || '',
@@ -109,6 +110,7 @@ export function DraftEditor({
   };
   const [creativeNote, setCreativeNote] = useState('');
   const [treatment, setTreatment] = useState('');
+  const [soundtrack, setSoundtrack] = useState('');
   const cutRequest = useRef('');
   const newCut = (e: FormEvent) => {
     e.preventDefault();
@@ -120,8 +122,7 @@ export function DraftEditor({
         {
           revision: draft.revision,
           requestId: cutRequest.current,
-          direction: creativeNote,
-          ...(treatment ? { treatment } : {}),
+          ...(soundtrack ? { soundtrack } : { direction: creativeNote, ...(treatment ? { treatment } : {}) }),
         },
       );
       await refresh();
@@ -207,9 +208,11 @@ export function DraftEditor({
       <div className="edit-fields">
         <div className="detail-head">
           <h2>{draft.title || 'Untitled draft'}</h2>
+          {draft.soundtrackFallback && <p className="subtle">This runner used the original score because the recorded track was unavailable.</p>}
           <p className="meta">
             {accountLabel(account)} · {draftStatus[draft.status]}
             {draft.duration ? ' · ' + seconds(draft.duration) : ''}
+            {draft.soundtrackLabel ? ' · ' + draft.soundtrackLabel : ''}
           </p>
         </div>
         {playable &&
@@ -368,7 +371,19 @@ export function DraftEditor({
           <details className="inset">
             <summary>Make another cut</summary>
             <form className="form" onSubmit={newCut}>
-              <label className="field">
+              {draft.trainingSoundtrack && <label className="field">
+                Soundtrack
+                <select value={soundtrack} disabled={busy} onChange={(event) => {
+                  setSoundtrack(event.target.value); cutRequest.current = '';
+                }}>
+                  <option value="">Follow creative direction</option>
+                  {Object.entries(trainingSoundtracks).map(([key, track]) => (
+                    <option key={key} value={key}>{track.label}{key === draft.trainingSoundtrack ? ' (current)' : ''}</option>
+                  ))}
+                </select>
+              </label>}
+              {soundtrack && <p className="subtle">Compare this soundtrack on the saved video, with the same picture, title and trims.</p>}
+              {!soundtrack && <label className="field">
                 What should change?
                 <textarea
                   rows={3}
@@ -381,8 +396,8 @@ export function DraftEditor({
                     cutRequest.current = '';
                   }}
                 />
-              </label>
-              {(draft.supportsGpuTreatment || draft.supportsTrainingTreatment) && (
+              </label>}
+              {!soundtrack && (draft.supportsGpuTreatment || draft.supportsTrainingTreatment) && (
                 <label className="field">
                   Visual treatment
                   <select value={treatment} disabled={busy} onChange={(e) => {
@@ -402,9 +417,9 @@ export function DraftEditor({
               <div>
                 <button
                   className="btn"
-                  disabled={busy || dirty || (!creativeNote.trim() && !treatment)}
+                  disabled={busy || dirty || (!soundtrack && !creativeNote.trim() && !treatment)}
                 >
-                  Create new cut
+                  {soundtrack ? 'Create soundtrack comparison' : 'Create new cut'}
                 </button>
               </div>
             </form>

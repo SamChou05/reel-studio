@@ -1,4 +1,6 @@
 import { trainingFoley, mixTrainingFoley, renderTrainingScore } from './model-training-score.mjs';
+import { trainingTimeline } from './model-training-timeline.mjs';
+import { soundtrackFor } from './training-soundtracks.mjs';
 import { coolingFoley, mixCoolingFoley, renderCoolingScore } from './gpu-cooling-score.mjs';
 import { machineTreatment, cutawayFoley, mixCutawayFoley, renderCutawayScore } from './machine-score.mjs';
 import { createCueSheet } from './editor-cues.mjs';
@@ -40,13 +42,16 @@ export function selectSound(plan) {
   if (preference) mode = preference;
   if (requested === 'on') mode = 'narration';
   if (requested === 'off' && mode === 'narration') mode = effects ? 'effects' : 'score';
+  const soundtrack = soundtrackFor(plan);
+  const speechOnly = soundtrack && plan.trainingSoundtrack === 'speech-only';
+  const forceMusic = plan.soundtrackSelected === true && !!soundtrack && (Boolean(soundtrack.asset) || plan.trainingSoundtrack === 'original');
+  if (speechOnly) mode = 'narration';
+  else if (forceMusic && (mode === 'quiet' || mode === 'effects')) mode = 'score';
   return {
     mode,
-    score:
-      mode !== 'quiet' &&
-      mode !== 'effects' &&
-      preference !== 'quiet' &&
-      (preference === 'score' || (!silent && (music || !(effects && mode === 'narration')))),
+    score: !(soundtrack && (speechOnly || plan.trainingSoundtrack === 'off')) &&
+      (forceMusic || (mode !== 'quiet' && mode !== 'effects' && preference !== 'quiet' &&
+        (preference === 'score' || (!silent && (music || !(effects && mode === 'narration')))))),
     musicOnly: music && !effects && !speech,
     effects,
     events
@@ -72,7 +77,22 @@ export function designSound(plan) {
   }
   const gpu = plan.diagram === 'gpu-parallel-lanes',
     cpu = plan.diagram === 'cpu-instruction';
-  if (plan.visualTreatment === 'model-training') return { mode, score, cues: trainingFoley(plan, mode) };
+  if (plan.visualTreatment === 'model-training') {
+    if (plan.trainingSoundtrack === 'speech-only') return { mode, score: false, cues: [] };
+    if ((soundtrackFor(plan)?.asset && score) || plan.trainingSoundtrack === 'off') {
+      const gestures = { launch: ['air', 0.1, 0.075, 320], miss: ['roller', 0.09, 0.11, 115],
+        bias: ['soft-tap', 0.06, 0.085, 265], catch: ['latch', 0.12, 0.15, 210] };
+      for (const event of trainingTimeline(plan).cues) {
+        const spec = gestures[event.event];
+        if (!spec) continue;
+        const [kind, length, gain, pitch] = spec;
+        const cue = add(event.at, kind, length, gain * (mode === 'narration' ? 0.5 : 1), pitch);
+        if (cue) cue.event = event.event;
+      }
+      return { mode, score, cues };
+    }
+    return { mode, score, cues: trainingFoley(plan, mode) };
+  }
   if (plan.visualTreatment === 'gpu-cooling') return { mode, score, cues: coolingFoley(plan, mode) };
   const sheet = createCueSheet(plan);
   if (machineTreatment(plan)) return {mode, score, cues:cutawayFoley(sheet.cues,mode,total)};

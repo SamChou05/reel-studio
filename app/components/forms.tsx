@@ -755,6 +755,7 @@ export function ReferenceDetail({
               onClick={() => go('?draft=' + encodeURIComponent(d.id))}
             >
               {d.title || 'Open draft'}
+              {d.soundtrackLabel && ' · ' + d.soundtrackLabel}
               <ArrowRight className="ico" />
             </button>
           ))}

@@ -894,3 +894,35 @@ test('an owner can reuse an assigned Messages reference for a different workspac
   assert.equal((await library()).references[0].status, 'assigned');
   assert.equal((await studio.post('/api/worker/claim', capabilities)).job, null);
 });
+
+test('a private soundtrack comparison keeps the approved media snapshot, edited copy and trims without creative planning or learning', async (t) => {
+  const { db, post, studio, library, video } = await fixture(t);
+  await post('example', {});
+  const original = (await library()).drafts[0];
+  const route = 'drafts/' + original.id + '/cut';
+  const request = { revision: original.revision, requestId: '71419479-ada4-4c26-8252-8f48e936bbdc', soundtrack: 'arcade-groove-v1' };
+  assert.equal((await post(route, request)).status, 400);
+  const row = JSON.parse(await db.prepare('SELECT value FROM studio_records WHERE id=?').bind(original.id).first('value'));
+  const basePlan = { ...row.plan, visualTreatment: 'model-training', diagram: 'model-training', unavailableSoundtrack: 'arcade-action-v1' };
+  const before = { ...row, plan: basePlan, title: 'The edited catch', caption: 'My caption', trimStart: 0.5, trimEnd: 0.75 };
+  await db.prepare('UPDATE studio_records SET value=? WHERE id=?').bind(JSON.stringify(before), original.id).run();
+  const [first, retry] = await Promise.all([post(route, request), post(route, request)]);
+  assert.equal(first.status, 200); assert.equal(retry.status, 200);
+  const { id } = await first.json(); assert.equal((await retry.json()).id, id);
+  const { job } = await studio.post('/api/worker/claim', { accountLearning: true, messaging: true });
+  assert.equal(job.type, 'render'); assert.equal(job.draft.id, id); assert.equal(job.draft.soundtrackBaseMediaId, original.mediaId);
+  assert.equal(job.draft.title, before.title); assert.equal(job.draft.caption, before.caption);
+  assert.equal(job.draft.trimStart, 0.5); assert.equal(job.draft.trimEnd, 0.75);
+  assert.deepEqual(job.draft.plan.scenes, before.plan.scenes); assert.equal(job.draft.plan.trainingSoundtrack,request.soundtrack);
+  assert.equal(job.draft.plan.unavailableSoundtrack, undefined);
+  const { mediaId } = await studio.upload(job, video);
+  await studio.action(job,'finish',{mediaId, plan:job.draft.plan, sourceDuration:before.sourceDuration, duration:before.sourceDuration-1.25});
+  const drafts = (await library()).drafts;
+  const child = drafts.find((d) => d.id === id), parent = drafts.find((d) => d.id === original.id);
+  assert.equal(child.soundtrackLabel, 'Arcade groove'); assert.equal(child.soundtrackFallback, undefined);
+  assert.equal(child.soundtrackBaseMediaId, undefined); assert.equal(child.title, before.title);
+  assert.equal(parent.mediaId, original.mediaId); assert.equal(parent.trainingSoundtrack, 'original'); assert.equal(parent.soundtrackLabel, undefined);
+  assert.equal((await studio.post('/api/worker/claim', { accountLearning: true, messaging: true })).job, null);
+  const saved = JSON.parse(await db.prepare('SELECT value FROM studio_records WHERE id=?').bind(id).first('value'));
+  assert.equal(saved.soundtrackBaseMediaId, null);
+});

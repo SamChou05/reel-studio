@@ -9,4 +9,6 @@
 !/media/fonts/*OFL.txt
 !/media/assets/
 !/media/assets/*.png
+!/media/assets/model-training-*-v1.wav
+!/media/assets/model-training-*-v1-LICENSE.txt
 !/media/audio-tags.py
