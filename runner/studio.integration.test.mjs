@@ -9,7 +9,17 @@ import { Miniflare } from 'miniflare';
 import { createStudio } from './http.mjs';
 import { listenForMessages } from './linq.mjs';
 
-test('signed intake reaches isolated D1 and R2 with replay protection and immutable publishing approvals', async (t) => {
+async function afterQuietWindow(db, refId) {
+  // Advance only the durable deadline in this isolated D1 fixture.
+  await db
+    .prepare(
+      "UPDATE studio_records SET value=json_set(value,'$.notBefore',0) WHERE kind='job' AND state='queued' AND json_extract(value,'$.type')='analyze' AND json_extract(value,'$.refId')=?",
+    )
+    .bind(refId)
+    .run();
+}
+
+async function fixture(t) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const video = await readFile(new URL('../public/example-reel.mp4', import.meta.url));
   const compiled = await build({
@@ -67,6 +77,11 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
   async function library() {
     return (await site('studio')).json();
   }
+  return { db, site, post, studio, library, token, video };
+}
+
+test('signed intake reaches isolated D1 and R2 with replay protection and immutable publishing approvals', async (t) => {
+  const { db, site, post, studio, library, token, video } = await fixture(t);
   const rejected = await site('worker/claim', {
     method: 'POST',
     headers: { authorization: 'Bearer initial-fixture' },
@@ -219,6 +234,8 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
     );
   }
   await db.batch(blocked);
+  assert.equal((await studio.post('/api/worker/claim', runner)).job, null);
+  await afterQuietWindow(db, id);
   const analysis = (await studio.post('/api/worker/claim', runner)).job;
   assert.equal((await library()).worker.messagingLine, null);
   assert.equal(analysis.type, 'analyze');
@@ -245,11 +262,31 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
     mediaId,
     duration: 9,
     sourceDuration: 9,
-    plan: { title: 'Test', caption: 'Review', duration: 9, scenes: [{ headline: 'Hello' }] },
+    plan: {
+      title: 'Test',
+      caption: 'Review',
+      duration: 9,
+      scenes: [{ headline: 'Hello' }],
+      formatMapping: {
+        storyPrinciple: 'The cutaway reveals the hidden mechanism.',
+        mappedBeats: [
+          {
+            sourceStart: 0,
+            sourceEnd: 2,
+            role: 'hook',
+            adaptation: 'Open with the CPU package.',
+            privatePath: '/tmp/example',
+          },
+        ],
+      },
+    },
   });
   state = await library();
   const draft = state.drafts[0];
   assert.equal(draft.canEdit, true);
+  assert.deepEqual(draft.formatMapping.mappedBeats, [
+    { sourceStart: 0, sourceEnd: 2, role: 'hook', adaptation: 'Open with the CPU package.' },
+  ]);
   assert.equal(draft.canRetryPublish, false);
   assert.equal(
     (await post('drafts/' + draft.id + '/publish', { revision: draft.revision, targetHandle: 'other' }))
@@ -295,4 +332,306 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
   assert.equal((await post('pair', {})).status, 200);
   assert.equal((await library()).worker.online, false);
   await assert.rejects(studio.post('/api/worker/claim', reports), (e) => e.status === 401);
+});
+
+test('text confirms one recommendation atomically and keeps the demo out of automatic routing', async (t) => {
+  const { db, post, studio, library } = await fixture(t);
+  await post('example', {});
+  const { id: accountId } = await (
+    await post('accounts', {
+      platform: 'instagram',
+      name: 'Gear Bench',
+      handle: 'gearbench',
+      about: 'Industrial machinery and mechanical engineering',
+      tone: 'Concise',
+    })
+  ).json();
+  const existing = { accountId, reason: 'The machine teardown fits Gear Bench.' };
+  const candidate = {
+    accountId: null,
+    name: 'Three Lines',
+    handle: 'threelines',
+    platform: 'instagram',
+    tone: 'Plainspoken',
+    about: 'Short visual math lessons',
+    reason: 'This is a math lesson.',
+  };
+  async function send(eventId, chatId, note, link = false) {
+    return studio.post('/api/worker/inbound', {
+      eventId,
+      chatId,
+      note,
+      url: link ? 'https://www.instagram.com/reel/' + eventId + '/' : '',
+    });
+  }
+  const claim = async () =>
+    (await studio.post('/api/worker/claim', { messaging: false, publishingAccounts: [] })).job;
+  async function suggest(id, suggestion) {
+    await afterQuietWindow(db, id);
+    const job = await claim();
+    assert.equal(job.ref.id, id);
+    assert.equal(job.type, 'analyze');
+    assert.ok(job.accounts.every((account) => account.id !== 'acct_example'));
+    assert.ok(job.accounts.some((account) => account.id === accountId));
+    await studio.action(job, 'finish', {
+      analysis: {
+        mode: 'brief',
+        summary: 'An office coffee machine gives a deadpan comedy interview.',
+        sourceAvailable: false,
+        keywords: ['coffee', 'comedy'],
+      },
+      suggestion,
+    });
+    return (await library()).references.find((ref) => ref.id === id);
+  }
+  async function notices(id) {
+    const { results } = await db
+      .prepare(
+        "SELECT json_extract(value,'$.notice') AS notice FROM studio_records WHERE kind='job' AND json_extract(value,'$.type')='notify' AND json_extract(value,'$.refId')=?",
+      )
+      .bind(id)
+      .all();
+    return results.map((row) => row.notice).join('\n');
+  }
+  async function finishRender(refId) {
+    const job = await claim();
+    assert.equal(job.type, 'render');
+    assert.equal(job.ref.id, refId);
+    await studio.action(job, 'finish', { error: 'End of isolated approval fixture' });
+  }
+
+  const first = await send('reel-1', 'chat-1', 'Can you adapt this?', true);
+  const recommended = await suggest(first.id, existing);
+  assert.equal(recommended.suggestion.accountId, accountId);
+  assert.match(await notices(first.id), /Reply “use that account”/);
+  const confirmed = await Promise.all([
+    send('accept-1', 'chat-1', 'Use the suggested account!'),
+    send('accept-1', 'chat-1', 'Use the suggested account!'),
+  ]);
+  assert.ok(confirmed.every((value) => value.id === first.id));
+  let state = await library();
+  assert.equal(state.drafts.filter((d) => d.refId === first.id).length, 1);
+  assert.equal(state.references.find((r) => r.id === first.id).accountId, accountId);
+  await finishRender(first.id);
+
+  const second = await send('reel-2', 'chat-1', 'Adapt this format', true);
+  await suggest(second.id, candidate);
+  assert.match(await notices(second.id), /Reply “create that profile”/);
+  await send('mismatch', 'chat-1', 'use that account');
+  state = await library();
+  assert.equal(state.accounts.length, 2);
+  assert.equal(state.drafts.filter((d) => d.refId === second.id).length, 0);
+  await Promise.all([
+    send('accept-2', 'chat-1', 'create that profile'),
+    send('accept-2', 'chat-1', 'create that profile'),
+  ]);
+  state = await library();
+  assert.equal(state.accounts.length, 3);
+  const newProfile = state.accounts.find((a) => a.handle === 'threelines');
+  assert.equal(newProfile.canPublish, false);
+  assert.equal(newProfile.platform, 'instagram');
+  assert.equal(state.drafts.filter((d) => d.refId === second.id).length, 1);
+  assert.equal(state.references.find((r) => r.id === second.id).accountId, newProfile.id);
+  await finishRender(second.id);
+
+  const sameA = await send('reel-3', 'chat-2', 'Please adapt.', true);
+  await suggest(sameA.id, existing);
+  const sameB = await send('reel-4', 'chat-2', 'Please adapt.', true);
+  await suggest(sameB.id, existing);
+  const count = (await library()).references.length;
+  await send('ambiguous', 'chat-2', 'Yes.');
+  await send('ambiguous-explicit', 'chat-2', 'use that account');
+  await send('other-chat', 'unrelated-chat', 'use that account');
+  state = await library();
+  assert.equal(state.references.length, count);
+  assert.equal(
+    state.references.filter((r) => [sameA.id, sameB.id].includes(r.id) && r.status === 'needs_review').length,
+    2,
+  );
+  assert.equal(state.drafts.filter((d) => [sameA.id, sameB.id].includes(d.refId)).length, 0);
+  assert.match((await notices(sameA.id)) + (await notices(sameB.id)), /Several references/);
+
+  const third = await send('reel-5', 'chat-3', 'A coffee machine gives a deadpan office interview.', true);
+  const fallback = await suggest(third.id, {
+    accountId: 'acct_example',
+    reason: 'The demo is about coffee machines.',
+  });
+  assert.notEqual(fallback.suggestion.accountId, 'acct_example');
+  const addressed = await send('reel-demo', 'chat-4', 'For @coffeecounter', true);
+  assert.equal((await library()).references.find((r) => r.id === addressed.id).accountId, 'acct_example');
+});
+
+test('a shared drill Reel, two requested subjects and a later style direction produce two linked drafts', async (t) => {
+  const { db, post, studio, library } = await fixture(t);
+  const { id: accountId } = await (
+    await post('accounts', {
+      name: 'Underneath',
+      handle: 'underneath',
+      platform: 'instagram',
+      about: 'Engineering mechanisms and hardware.',
+    })
+  ).json();
+  const base = Date.now() - 60000,
+    chatId = 'owner-drill-thread';
+  const messages = [
+    {
+      eventId: 'drill',
+      url: 'https://www.instagram.com/reel/drill/',
+      note: '',
+      sentAt: new Date(base).toISOString(),
+    },
+    {
+      eventId: 'hardware',
+      note: 'Make this video for gpus and one for cpus as well',
+      sentAt: new Date(base + 111).toISOString(),
+    },
+    {
+      eventId: 'style',
+      note: 'Use the formatting and style of the video',
+      sentAt: new Date(base + 20111).toISOString(),
+    },
+  ];
+  const send = (body) => studio.post('/api/worker/inbound', { chatId, ...body });
+  const claim = async () =>
+    (await studio.post('/api/worker/claim', { messaging: false, publishingAccounts: [] })).job;
+  const first = await send(messages[0]);
+  assert.match(first.ack.text, /received your reference/);
+  assert.equal(await claim(), null);
+  assert.equal((await send(messages[1])).id, first.id);
+  assert.equal((await send(messages[2])).id, first.id);
+  assert.equal((await send(messages[1])).duplicate, true);
+  assert.equal(await claim(), null);
+  let state = await library();
+  assert.equal(state.references.length, 1);
+  assert.equal(state.references[0].note, messages[1].note + '\n' + messages[2].note);
+  const summary = await db
+    .prepare(
+      "SELECT count(*) AS n FROM studio_records WHERE kind='job' AND state='queued' AND json_extract(value,'$.type')='analyze'",
+    )
+    .first('n');
+  assert.equal(summary, 1);
+  await afterQuietWindow(db, first.id);
+  const outdated = await claim();
+  assert.equal(
+    (await send({ eventId: 'precision', note: 'Keep each reveal under two seconds.' })).id,
+    first.id,
+  );
+  await assert.rejects(
+    studio.action(outdated, 'finish', { analysis: { summary: 'old brief' } }),
+    (e) => e.status === 409,
+  );
+  assert.equal(await claim(), null);
+  await afterQuietWindow(db, first.id);
+  const current = await claim();
+  assert.equal(current.ref.url, messages[0].url);
+  assert.match(current.ref.note, /two seconds/);
+  await studio.action(current, 'finish', {
+    analysis: {
+      sourceAvailable: true,
+      mode: 'media',
+      summary: 'A drill is explained with a tightly paced cutaway.',
+      duration: 55,
+      sampledFrameCount: 56,
+      frames: ['/private/tmp/frame.jpg'],
+      rawSecret: 'unused',
+      evidence: {
+        timeline: {
+          duration: 55,
+          sampleCount: 56,
+          intervalSeconds: 1,
+          coverageStart: 0,
+          coverageEnd: 54.9,
+          boundaries: [2.5, 19],
+          keyframes: [{ at: 0, meanColor: '#abcdef' }],
+        },
+        audio: {
+          status: 'analyzed',
+          description: 'Measured a rhythmic pulse.',
+          duration: 55,
+          measuredThrough: 55,
+          events: [{ start: 2, end: 3, label: 'Transient', confidence: 0.8 }],
+          onsets: [2],
+        },
+      },
+      formatBlueprint: {
+        version: 1,
+        duration: 55,
+        sampleCount: 56,
+        opening: 'Drill in profile.',
+        pacing: 'Cut away to working components.',
+        style: 'Physical teardown',
+        storyPrinciple: 'Opening the casing connects the exterior to the moving gears.',
+        framing: 'Centered object',
+        palette: 'Grayscale studio',
+        timingPrecision: 'Estimated from visual samples.',
+        beats: [
+          {
+            start: 0,
+            end: 2.5,
+            role: 'hook',
+            visual: 'A drill fills the frame.',
+            overlay: 'How?',
+            motion: 'Static',
+            transition: 'Cut',
+          },
+          {
+            start: 2.5,
+            end: 19,
+            role: 'cutaway',
+            visual: 'The casing opens.',
+            overlay: 'Gearbox',
+            motion: 'The drill rotates.',
+            transition: 'Dissolve',
+          },
+          {
+            start: 19,
+            end: 55,
+            role: 'operation',
+            visual: 'The gears turn.',
+            overlay: '',
+            motion: 'Rotation',
+            transition: 'End',
+          },
+        ],
+      },
+    },
+    suggestion: { accountId, reason: 'This profile explains mechanisms.' },
+  });
+  assert.equal((await send({ eventId: 'approval', note: 'use that account' })).id, first.id);
+  state = await library();
+  assert.equal(state.references.length, 1);
+  assert.deepEqual(state.drafts.map((d) => d.direction).sort(), ['CPUs', 'GPUs']);
+  assert.ok(state.drafts.every((d) => d.refId === first.id && d.accountId === accountId));
+  const render = await claim();
+  assert.ok(['CPUs', 'GPUs'].includes(render.draft.direction));
+  assert.equal(render.analysis.formatBlueprint.beats.length, 3);
+  assert.equal(render.analysis.formatBlueprint.palette, 'Grayscale studio');
+  assert.equal(render.analysis.evidence.audio.status, 'analyzed');
+  assert.equal(render.analysis.evidence.audio.events[0].label, 'Transient');
+  const inspection = state.references[0].inspection;
+  assert.equal(inspection.scope, 'Sampled video frames');
+  assert.equal(inspection.sampleCount, 56);
+  assert.equal(inspection.duration, 55);
+  assert.equal(inspection.beats[1].overlay, 'Gearbox');
+  assert.match(inspection.storyPrinciple, /moving gears/);
+  assert.equal(inspection.audioStatus, 'Audio was analyzed.');
+  assert.equal(inspection.audioMeasuredThrough, 55);
+  assert.doesNotMatch(JSON.stringify(inspection), /frame.jpg|rawSecret/);
+  await studio.action(render, 'finish', { error: 'Fixture stop' });
+  const sibling = await claim();
+  assert.notEqual(render.draft.direction, sibling.draft.direction);
+  await studio.action(sibling, 'finish', { error: 'Fixture stop' });
+  const next = await send({ eventId: 'next', url: 'https://www.instagram.com/reel/next/', note: '' });
+  assert.notEqual(next.id, first.id);
+  await afterQuietWindow(db, next.id);
+  const needs = await claim();
+  await studio.action(needs, 'finish', {
+    needsSource: true,
+    error: 'The link did not provide playable video.',
+    analysis: { mode: 'unavailable', sourceAvailable: false },
+  });
+  const why = await send({ eventId: 'why', note: "Why couldn't you inspect the reel?" });
+  assert.equal(why.id, next.id);
+  assert.match(why.ack.text, /did not provide playable video/);
+  assert.equal((await library()).references.length, 2);
 });

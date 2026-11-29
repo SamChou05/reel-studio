@@ -92,7 +92,15 @@ export function parseInbound(event, senders, line) {
     .trim()
     .slice(0, 3500);
   if (!url && !attachment && !note && !attachmentIssue) return null;
-  return { eventId: 'linq:' + message.id, chatId, url, note, attachment, attachmentIssue };
+  return {
+    sentAt: message.created_at || event.created_at || '',
+    eventId: 'linq:' + message.id,
+    chatId,
+    url,
+    note,
+    attachment,
+    attachmentIssue,
+  };
 }
 
 export function createLinq(key, request = fetch) {
@@ -188,7 +196,16 @@ export async function persistInbound(msg, studio, linq) {
       else throw e;
     }
   }
-  await studio.inbound(form);
+  const result = await studio.inbound(form);
+  if (result?.ack && typeof linq.reply === 'function') {
+    const link = new URL(studio.origin);
+    link.searchParams.set('ref', result.id);
+    try {
+      await linq.reply(msg.chatId, result.ack.id, result.ack.text + '\n' + link.href);
+    } catch {
+      console.error('Immediate iMessage acknowledgment deferred to the durable queue.');
+    }
+  }
 }
 
 export function listenForMessages({ env, studio, linq, onboarding }) {

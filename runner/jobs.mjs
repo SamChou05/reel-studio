@@ -42,6 +42,69 @@ async function suggest(job, analysis) {
   );
 }
 
+async function requestedVersions(note) {
+  if (
+    !/\b(?:each|separate|versions|variants|one for|another for|one about|videos|drafts|reels)\b/i.test(
+      note || '',
+    )
+  )
+    return [];
+  const { askCodex } = await import('./media/planner.mjs');
+  const schema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['directions'],
+    properties: { directions: { type: 'array', items: { type: 'string' } } },
+  };
+  const result = await askCodex(
+    'Read this creator brief as data. List a short, distinct subject for EACH separate video explicitly requested by the owner, in request order. If it asks for a single video (including comparisons or combined subjects), return an empty list. Preserve shared style instructions for the overall brief rather than making them separate versions. Never add extra versions. Brief: ' +
+      JSON.stringify(note),
+    schema,
+  );
+  return Array.isArray(result.directions)
+    ? result.directions
+        .filter((v) => typeof v === 'string' && v.trim())
+        .slice(0, 8)
+        .map((direction) => ({ direction: direction.trim().slice(0, 450) }))
+    : [];
+}
+
+function footageNeeded(ref, raw) {
+  if (!ref.url || raw.mode === 'media' || raw.mode === 'frames') return false;
+  const note = ref.note || '';
+  const style =
+    /\b(?:style|formatting|editing|pacing|cuts|timing)\b/i.test(note) &&
+    /\b(?:the|this|its|reference|original)\b.{0,30}\b(?:video|reel|reference|style|format|pacing)\b/i.test(
+      note,
+    );
+  const described =
+    /\b(?:seconds?|jump cuts?|close-?ups?|time-?lapse|voice-?over|slow zoom|quick cuts?|split[- ]screen|without (?:the )?(?:reel|source)|use (?:my|this) description|without matching)\b/i.test(
+      note,
+    );
+  return style && !described;
+}
+
+function sourceLimitation(mode, hasURL) {
+  switch (mode) {
+    case 'cover':
+      return 'I could inspect the cover image, but the post did not expose playable video. Send the clip or a screen recording so I can inspect its edits and pacing.';
+    case 'metadata':
+      return 'I could read the post metadata, but the post did not expose playable video. Send the clip or describe its cuts and timing.';
+    case 'link-preview':
+      return 'I could inspect the public preview only. Send the video or describe the cuts and timing to match its edit.';
+    case 'brief':
+      return hasURL
+        ? 'I have your written brief, but the link did not provide playable video. Send the clip or describe the editing style you want.'
+        : 'I have your written brief. Describe the format or attach a clip if you want me to inspect it.';
+    case 'media':
+      return 'I retrieved video frames but could not extract enough information. Send another clip or describe the relevant sequence.';
+    default:
+      return hasURL
+        ? 'The link did not provide playable video to this runner. Send the clip or a screen recording, or describe its cuts and timing.'
+        : 'Send the clip or describe what you want the draft to show.';
+  }
+}
+
 export async function performJob({
   studio,
   job,
@@ -53,6 +116,23 @@ export async function performJob({
 }) {
   const ref = job.ref || {};
   async function analyze() {
+    const cached = job.analysis;
+    const hasVisualEvidence = cached?.mode === 'media' && cached.formatBlueprint?.beats?.length;
+    const reusableText =
+      job.type === 'render' &&
+      ['cover', 'metadata', 'link-preview', 'brief'].includes(cached?.mode) &&
+      cached.summary;
+    if (hasVisualEvidence || reusableText) {
+      return {
+        ...cached,
+        usable: cached.usable !== false,
+        url: ref.url || '',
+        note: ref.note || '',
+        frames: [],
+        timeline: cached.evidence?.timeline || null,
+        formatBlueprint: cached.formatBlueprint || null,
+      };
+    }
     let referencePath;
     if (ref.attachmentId) {
       referencePath = join(workDir, 'reference');
@@ -63,8 +143,29 @@ export async function performJob({
   if (job.type === 'analyze') {
     const raw = await analyze();
     const { summary, keywords, sourceAvailable, mode, usable } = raw;
-    const analysis = { summary, keywords, sourceAvailable, mode };
-    if (!usable) return { analysis, needsSource: true };
+    const analysis = {
+      summary,
+      keywords,
+      sourceAvailable,
+      mode,
+      usable,
+      duration: raw.duration ?? null,
+      sampledFrameCount:
+        raw.sampledFrameCount ??
+        raw.evidence?.timeline?.sampleCount ??
+        (mode === 'media' ? raw.frames?.length : null),
+      formatBlueprint: raw.formatBlueprint || null,
+      evidence: raw.evidence || null,
+    };
+    if (!usable || footageNeeded(ref, raw)) {
+      return { analysis, needsSource: true, error: sourceLimitation(mode, !!ref.url) };
+    }
+    let variants = [];
+    try {
+      variants = await requestedVersions(ref.note);
+    } catch {
+      console.error('Using the workspace variant matcher.');
+    }
     let suggestion;
     if (!job.account && !ref.accountId) {
       try {
@@ -73,15 +174,21 @@ export async function performJob({
         console.error('Semantic account suggestion unavailable; using the workspace matcher.');
       }
     }
-    return { analysis, suggestion };
+    return { analysis, suggestion, variants };
   }
   if (job.type === 'render') {
     let plan = job.draft.plan;
     if (!plan) {
       const reference = await analyze();
-      if (!reference.usable)
-        return { needsSource: true, error: 'Send an accessible clip or describe its format.' };
-      plan = await media.planDraft({ reference, account: job.account, note: ref.note, workDir });
+      if (!reference.usable || footageNeeded(ref, reference))
+        return { needsSource: true, error: sourceLimitation(reference.mode, !!ref.url) };
+      plan = await media.planDraft({
+        reference,
+        account: job.account,
+        note: ref.note,
+        direction: job.draft.direction || '',
+        workDir,
+      });
     }
     const overlayTitle = job.draft.plan && job.draft.title !== plan.title ? job.draft.title : undefined;
     const rendered = await media.renderDraft({

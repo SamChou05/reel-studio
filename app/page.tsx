@@ -30,6 +30,8 @@ import {
   api,
   agentNumber,
   accountLabel,
+  accountName,
+  exampleAccountId,
   draftStatus,
   sourceStatus,
   sourceTitle,
@@ -324,7 +326,8 @@ export default function Home() {
   const filter = q.get('channel') || '',
     sent = q.get('tab') === 'sent';
   const currentDraft = studio?.drafts.find((d) => d.id === draftId),
-    currentRef = studio?.references.find((r) => r.id === refId),
+    requestedRef = studio?.references.find((r) => r.id === refId),
+    currentRef = requestedRef?.combinedInto ? studio?.references.find(r=>r.id===requestedRef.combinedInto) : requestedRef,
     currentAccount = studio?.accounts.find((a) => a.id === accountId);
   const detail = !!(
     creation ||
@@ -349,7 +352,9 @@ export default function Home() {
           : refId
             ? 'Reference'
             : accountId
-              ? 'Account profile'
+              ? accountId === exampleAccountId
+                ? 'Example account profile'
+                : 'Account profile'
               : names[main];
   const back = main === 'connections' ? '?view=accounts' : '?view=' + main;
   const enterRef = () =>
@@ -401,7 +406,7 @@ export default function Home() {
             <option value="">All accounts</option>
             {s.accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {accountName(a)}
               </option>
             ))}
           </select>
@@ -558,7 +563,7 @@ export default function Home() {
                   <span className="entry-left">
                     <span className="monogram">{initials(a.name)}</span>
                     <span className="entry-text">
-                      <strong className="entry-title">{a.name}</strong>
+                      <strong className="entry-title">{accountName(a)}</strong>
                       <span className="row-meta">{accountLabel(a)}</span>
                     </span>
                   </span>
@@ -587,7 +592,7 @@ export default function Home() {
     if (main === 'references')
       return s.references.length ? (
         <div className="list">
-          {s.references.map((item) => (
+          {s.references.filter(item=>!item.combinedInto).map((item) => (
             <button
               className="entry"
               key={item.id}
@@ -652,7 +657,7 @@ export default function Home() {
                 onClick={() => channelFilter(a.id, false)}
               >
                 <span className="monogram">{initials(a.name)}</span>
-                <span>{a.name}</span>
+                <span>{accountName(a)}</span>
               </button>
             ))}
             {studio.accounts.length > 8 && (

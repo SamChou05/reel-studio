@@ -7,6 +7,7 @@ import {
   type Studio,
   api,
   seconds,
+  timecode,
   draftStatus,
   safeUrl,
   accountLabel,
@@ -186,6 +187,26 @@ export function DraftEditor({
             {draft.duration ? ' · ' + seconds(draft.duration) : ''}
           </p>
         </div>
+        {draft.formatMapping?.mappedBeats.length ? (
+          <details className="inset">
+            <summary>How this draft uses the reference</summary>
+            {draft.formatMapping.storyPrinciple && (
+              <p className="prose">{draft.formatMapping.storyPrinciple}</p>
+            )}
+            <ol>
+              {draft.formatMapping.mappedBeats.map((beat, i) => (
+                <li key={i}>
+                  <p className="meta">
+                    Source {timecode(beat.sourceStart)}–
+                    {timecode(beat.sourceEnd)}
+                    {beat.role ? ' · ' + beat.role : ''}
+                  </p>
+                  <p>{beat.adaptation}</p>
+                </li>
+              ))}
+            </ol>
+          </details>
+        ) : null}
         {draft.message && <p className="notice">{draft.message}</p>}
         {(draft.status === 'queued' || draft.status === 'rendering') && (
           <p className="subtle">

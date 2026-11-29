@@ -21,19 +21,60 @@ export type Recommendation = Omit<Brief, 'handle'> & {
   accountId: string | null;
   reason: string;
 };
+export type Inspection = {
+  mode: string;
+  scope: string;
+  duration: number | null;
+  sampleCount: number | null;
+  summary: string;
+  opening: string;
+  storyPrinciple?: string;
+  pacing: string;
+  audioStatus: string;
+  audioDescription: string;
+  audioMeasuredThrough?: number | null;
+  audioEvents?: { start: number; end: number | null; label: string }[];
+  timingPrecision?: string;
+  beats: {
+    start: number;
+    end: number | null;
+    role: string;
+    visual: string;
+    overlay: string;
+    motion: string;
+    transition: string;
+  }[];
+};
 export type Source = {
+  followups?: { id: string; note: string }[];
+  combinedInto?: string;
+  inspection?: Inspection | null;
   id: string;
   url: string | null;
   note: string;
   source: 'app' | 'imessage';
   createdAt: string;
-  status: 'received' | 'needs_review' | 'needs_source' | 'assigned';
+  status:
+    | 'received'
+    | 'needs_review'
+    | 'needs_source'
+    | 'assigned'
+    | 'combined';
   accountId: string | null;
   attachmentId: string | null;
   suggestion: Recommendation | null;
   message: string;
 };
 export type Draft = {
+  formatMapping?: {
+    storyPrinciple: string;
+    mappedBeats: {
+      sourceStart: number;
+      sourceEnd: number;
+      role: string;
+      adaptation: string;
+    }[];
+  } | null;
   id: string;
   refId: string;
   accountId: string;
@@ -96,6 +137,7 @@ export const sourceStatus: Record<Source['status'], string> = {
   needs_review: 'Review account',
   needs_source: 'Source needed',
   assigned: 'Assigned',
+  combined: 'Included with original',
 };
 export function safeUrl(value?: string | null) {
   if (!value) return '';
@@ -114,6 +156,12 @@ export function sourceTitle(ref: Source) {
   const url = safeUrl(ref.url);
   if (url) return new URL(url).hostname.replace(/^www\./, '') + ' reference';
   return ref.attachmentId ? 'Uploaded reference' : 'Reference';
+}
+export const exampleAccountId = 'acct_example';
+export function accountName(account: Account) {
+  return account.id === exampleAccountId
+    ? 'Example · ' + account.name
+    : account.name;
 }
 export function accountLabel(account?: Account) {
   return account
@@ -142,6 +190,15 @@ export function shortDate(value: string) {
     ? date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
     : '';
 }
+export function timecode(seconds: number) {
+  const tenths = Math.round(seconds * 10),
+    minutes = Math.floor(tenths / 600);
+  const whole = Math.floor((tenths % 600) / 10)
+    .toString()
+    .padStart(2, '0');
+  return minutes + ':' + whole + (tenths % 10 ? '.' + (tenths % 10) : '');
+}
+
 export function seconds(n?: number | null) {
   return n == null || !Number.isFinite(n)
     ? '—'

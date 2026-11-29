@@ -1,0 +1,160 @@
+// Original foley only. The source contributes timings and classified event types.
+const hasSpeech = /\b(?:speech|speaking|talking|conversation|narration|whispering|monologue)\b/i;
+const hasMechanics =
+  /(?:drill|mechanic|mechanism|motor|engine|power tool|screwdriver|ratchet|gears?|click|clack|tapp?ing|ticking|rattle|impact|thud|buzz|whir|grind|swoosh|whoosh|keyboard|typing|electronic beep|sound effect|tools?\b)/i;
+const tau = Math.PI * 2;
+const range = (value, min, max) => Math.max(min, Math.min(max, value));
+
+export function designSound(plan) {
+  const evidence = plan.formatMapping?.audioEvidence || {};
+  const measured = evidence.status === 'analyzed';
+  const events =
+    measured && Array.isArray(evidence.events)
+      ? evidence.events.filter((e) => e && e.confidence >= 0.38 && e.end > e.start)
+      : [];
+  const speech =
+    measured &&
+    (Boolean(evidence.transcript?.trim()) ||
+      evidence.segments?.some((s) => s.text?.trim()) ||
+      events.some((e) => hasSpeech.test(e.label)));
+  const effects = events.some((e) => hasMechanics.test(e.label));
+  const silent = ['silent', 'no_track'].includes(evidence.status);
+  const requested = plan.voiceover;
+  let mode = plan.audioMode === 'quiet' ? 'quiet' : plan.audioMode === 'score' ? 'score' : 'narration';
+  if (silent) mode = 'quiet';
+  else if (effects && !speech) mode = 'effects';
+  else if (speech && mode !== 'quiet') mode = 'narration';
+  if (requested === 'on') mode = 'narration';
+  if (requested === 'off' && mode === 'narration') mode = effects ? 'effects' : 'score';
+  if (mode === 'quiet') return { mode, score: false, cues: [] };
+  const score = mode !== 'effects' && !silent && !(effects && mode === 'narration');
+  const cues = [];
+  const total = plan.scenes.reduce((sum, s) => sum + s.duration, 0);
+  function add(at, kind, length, gain, pitch) {
+    if (at < 0 || at >= total || !Number.isFinite(at)) return;
+    cues.push({
+      at,
+      kind,
+      length: Math.min(length, total - at),
+      gain,
+      pitch,
+      seed: 1 + (cues.length + 1) * 8191,
+    });
+  }
+  const gpu = plan.diagram === 'gpu-parallel-lanes',
+    cpu = plan.diagram === 'cpu-instruction';
+  function pulse(at, phase, gain) {
+    if (gpu) {
+      // Parallel lanes "light" in a compact three-tick spread; a fourth tone resolves on result.
+      [0, 0.022, 0.044].forEach((offset, i) =>
+        add(at + offset, 'contact', 0.078, gain * 0.57, 460 + i * 170),
+      );
+      if (phase === 'result') add(at + 0.052, 'ring', 0.16, gain * 0.52, 820);
+    } else if (cpu) {
+      add(at, 'latch', 0.088, gain, phase === 'operation' ? 320 : 420);
+      add(at + 0.095, 'contact', 0.065, gain * 0.57, phase === 'result' ? 760 : 560);
+    } else add(at, 'contact', 0.095, gain, phase === 'result' ? 640 : 420);
+  }
+  let at = 0;
+  const markers = [];
+  for (const scene of plan.scenes) {
+    const end = at + scene.duration;
+    if (Number.isFinite(scene.sourceStart)) {
+      const phase = scene.presentation?.phase || '';
+      const cut = at + 0.035;
+      pulse(cut, phase, mode === 'effects' ? 0.22 : 0.11);
+      markers.push(cut);
+      const reveal = scene.presentation?.reveal;
+      if (['dissolve', 'wipe', 'push-in'].includes(reveal)) {
+        add(
+          at + 0.015,
+          'air',
+          range(scene.presentation?.transitionSeconds || 0.2, 0.1, 0.38),
+          mode === 'effects' ? 0.075 : 0.036,
+          gpu ? 580 : 350,
+        );
+      }
+      const delay = scene.presentation?.labelDelay;
+      if (
+        Number.isFinite(delay) &&
+        delay >= 0.18 &&
+        at + delay < end - 0.12 &&
+        scene.presentation?.labels !== 'none'
+      ) {
+        add(at + delay, 'contact', 0.055, 0.065, gpu ? 980 : 580);
+      }
+    }
+    if (effects && Number.isFinite(scene.sourceStart) && scene.sourceEnd > scene.sourceStart) {
+      let lastMechanical = -Infinity;
+      for (const event of events) {
+        if (
+          !/(?:motor|engine|drill|buzz|whir)/i.test(event.label) ||
+          event.start < scene.sourceStart ||
+          event.start >= scene.sourceEnd
+        )
+          continue;
+        const stretch = scene.duration / (scene.sourceEnd - scene.sourceStart);
+        const onset = at + (event.start - scene.sourceStart) * stretch;
+        if (onset - lastMechanical < 0.85) continue;
+        add(
+          onset,
+          'motor',
+          range((event.end - event.start) * stretch, 0.1, Math.min(0.72, end - onset)),
+          0.095,
+          gpu ? 96 : 68,
+        );
+        lastMechanical = onset;
+      }
+    }
+    at = end;
+  }
+  let last = -1;
+  for (const time of [...(plan.audioCues || [])].filter(Number.isFinite).sort((a, b) => a - b)) {
+    if (time - last < 0.27 || markers.some((mark) => Math.abs(mark - time) < 0.16)) continue;
+    // Short synthetic impulses preserve measured attack positions without using source recordings.
+    pulse(time, 'operation', mode === 'effects' ? 0.12 : 0.058);
+    last = time;
+  }
+  return { mode, score, cues: cues.sort((a, b) => a.at - b.at) };
+}
+
+// Build only the samples a cue occupies. Cropping preserves its original envelope and phase.
+export function mixOriginalCues(cues, sampleRate, start, frames) {
+  const pcm = new Float32Array(frames);
+  const firstFrame = Math.round(start * sampleRate);
+  for (const cue of cues) {
+    const origin = Math.round(cue.at * sampleRate),
+      length = Math.ceil(cue.length * sampleRate);
+    const localStart = Math.max(0, firstFrame - origin),
+      localEnd = Math.min(length, firstFrame + frames - origin);
+    if (localStart >= localEnd) continue;
+    let random = cue.seed | 0,
+      smoothed = 0;
+    for (let i = 0; i < localEnd; i++) {
+      random = (Math.imul(1664525, random) + 1013904223) | 0;
+      const noise = (random >>> 0) / 2147483648 - 1;
+      smoothed += 0.17 * (noise - smoothed);
+      if (i < localStart) continue;
+      const t = i / sampleRate,
+        phase = tau * cue.pitch * t;
+      const attack = Math.min(1, t / 0.0025),
+        tail = Math.min(1, (length - i) / (0.008 * sampleRate));
+      let s;
+      if (cue.kind === 'air') s = smoothed * Math.sin((Math.PI * i) / length) * 1.6;
+      else if (cue.kind === 'motor')
+        s =
+          (0.45 * Math.sin(phase + 0.31 * Math.sin(phase * 2.1)) +
+            0.19 * Math.sin(phase * 3) +
+            smoothed * 0.48) *
+          Math.sin((Math.PI * i) / length) ** 1.35;
+      else if (cue.kind === 'ring') s = Math.exp(-t * 21) * (Math.sin(phase) + 0.21 * Math.sin(phase * 2.02));
+      else if (cue.kind === 'latch')
+        s =
+          Math.exp(-t * 58) * (0.56 * Math.sin(phase) + 0.43 * noise) +
+          0.32 * Math.exp(-t * 41) * Math.sin(phase * 0.55);
+      else s = Math.exp(-t * 62) * (0.72 * Math.sin(phase) + 0.2 * Math.sin(phase * 2.63) + 0.23 * noise);
+      pcm[origin + i - firstFrame] += s * cue.gain * attack * tail;
+    }
+  }
+  return pcm;
+}

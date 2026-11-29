@@ -451,3 +451,52 @@ test('Linq polling adapter encodes line, sender and opaque cursors on the author
   assert.equal(calls[1][0].searchParams.get('cursor'), 'cursor+==');
   assert.equal(calls[1][1], 'Bearer fake');
 });
+
+test('render reuses measured reference evidence across variants without downloading the Reel again', async (t) => {
+  const { performJob } = await import('./jobs.mjs');
+  const { writeFile } = await import('node:fs/promises');
+  const workDir = await mkdtemp(join(tmpdir(), 'cached-reel-'));
+  t.after(() => rm(workDir, { recursive: true, force: true }));
+  const blueprint = { duration: 8, beats: [{ start: 0, end: 8, role: 'hook', visual: 'A device opens' }] };
+  const timeline = { sampleCount: 9, coverageStart: 0, coverageEnd: 8 };
+  for (const direction of ['GPUs', 'CPUs']) {
+    const job = {
+      type: 'render',
+      id: 'render-' + direction,
+      ref: {
+        url: 'https://www.instagram.com/reel/test/',
+        attachmentId: 'original.mp4',
+        note: 'Use the style of the video.',
+      },
+      account: {},
+      draft: { direction },
+      analysis: {
+        mode: 'media',
+        sourceAvailable: true,
+        usable: true,
+        summary: 'Timed source reference',
+        formatBlueprint: blueprint,
+        evidence: { timeline, audio: { status: 'no_track' } },
+      },
+    };
+    const studio = {
+      media: () => assert.fail('Unexpected source download'),
+      upload: async () => ({ mediaId: 'fixture.mp4' }),
+    };
+    const media = {
+      analyzeReference: () => assert.fail('Unexpected resampling'),
+      planDraft: async (p) => {
+        assert.deepEqual(p.reference.frames, []);
+        assert.equal(p.reference.formatBlueprint, blueprint);
+        assert.equal(p.reference.timeline, timeline);
+        assert.equal(p.direction, direction);
+        return { duration: 8 };
+      },
+      renderDraft: async (p) => {
+        await writeFile(p.outputPath, 'fixture');
+        return { outputPath: p.outputPath, duration: 8 };
+      },
+    };
+    assert.equal((await performJob({ job, studio, workDir, media })).mediaId, 'fixture.mp4');
+  }
+});

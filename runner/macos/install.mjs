@@ -179,7 +179,7 @@ async function stage(node) {
     const mediaDir = join(dst, 'media');
     await mkdir(mediaDir, { mode: 0o700 });
     for (const file of await readdir(join(runner, 'media')))
-      if (file.endsWith('.mjs') || ['package.json', 'package-lock.json'].includes(file))
+      if ((file.endsWith('.mjs') && !file.endsWith('.test.mjs')) || ['audio-tags.py', 'package.json', 'package-lock.json'].includes(file))
         await copyFile(join(runner, 'media', file), join(mediaDir, file));
     await cp(join(runner, 'media/fonts'), join(mediaDir, 'fonts'), { recursive: true });
     const npm = await executable('npm');
@@ -188,6 +188,12 @@ async function stage(node) {
       cwd: mediaDir, env, stdio: 'ignore',
     });
     if (result.status !== 0) throw new Error('Could not install locked media dependencies. Check npm registry access and retry.');
+    const browser = spawnSync(node, [
+      join(mediaDir, 'node_modules/playwright-core/cli.js'), 'install', '--only-shell', 'chromium',
+    ], { cwd: mediaDir, env, stdio: 'ignore', timeout: 240000 });
+    if (browser.status !== 0) {
+      console.warn('The public Reel player is unavailable. Video attachments and public preview information can still be used.');
+    }
     const imports = spawnSync(node, ['--input-type=module', '-e', "await import('./media/index.mjs')"], { cwd: dst, stdio: 'ignore' });
     if (imports.status !== 0) throw new Error('Installed media dependencies could not be loaded.');
     return dst;

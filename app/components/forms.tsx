@@ -7,6 +7,7 @@ import {
   type Brief,
   type Platform,
   type Source,
+  type Inspection,
   type Studio,
   agentNumber,
   platforms,
@@ -14,8 +15,10 @@ import {
   safeUrl,
   sourceTitle,
   accountLabel,
+  accountName,
   sourceStatus,
   shortDate,
+  timecode,
 } from './studio-model';
 
 export type RunAction = (effect: () => Promise<void>) => Promise<void>;
@@ -271,7 +274,7 @@ export function NewReference({
           <option value="">Suggest an account</option>
           {accounts.map((a) => (
             <option value={a.id} key={a.id}>
-              {a.name} · {platforms[a.platform]}
+              {accountName(a)} · {platforms[a.platform]}
             </option>
           ))}
         </select>
@@ -300,6 +303,81 @@ export function NewReference({
         )}
       </div>
     </form>
+  );
+}
+
+function ReferenceInspection({ value }: { value: Inspection }) {
+  const measured = [
+    value.scope,
+    value.sampleCount != null ? value.sampleCount + ' frames' : '',
+    value.duration != null ? timecode(value.duration) + ' long' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const observed = (v: string) =>
+    v && !/^(none|n\/a|unknown|not visible|not observed)[.!]?$/i.test(v);
+  return (
+    <section className="inset">
+      <h3>What the agent saw</h3>
+      <p className="meta">{measured}</p>
+      {value.summary && <p className="prose">{value.summary}</p>}
+      {value.storyPrinciple && <p className="prose">{value.storyPrinciple}</p>}
+      {value.mode === 'media' && (
+        <p className="subtle">
+          {value.audioStatus} {value.audioDescription}
+        </p>
+      )}
+      {value.audioMeasuredThrough != null && (
+        <p className="meta">
+          Audio measured through {timecode(value.audioMeasuredThrough)}
+        </p>
+      )}
+      {Boolean(value.audioEvents?.length) && (
+        <details>
+          <summary>Measured audio events</summary>
+          <ul>
+            {value.audioEvents?.map((event, i) => (
+              <li key={i}>
+                {timecode(event.start)} · {event.label}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {value.beats.length > 0 && (
+        <details>
+          <summary>Shot timeline · {value.beats.length} observations</summary>
+          {value.timingPrecision && (
+            <p className="subtle">{value.timingPrecision}</p>
+          )}
+          <ol>
+            {value.beats.map((beat, i) => (
+              <li key={i}>
+                <p>
+                  <strong>
+                    {timecode(beat.start)}
+                    {beat.end != null && beat.end > beat.start
+                      ? '–' + timecode(beat.end)
+                      : ''}
+                  </strong>
+                  {beat.role ? ' · ' + beat.role : ''}
+                </p>
+                {beat.visual && <p>{beat.visual}</p>}
+                {observed(beat.overlay) && (
+                  <p className="subtle">On screen · {beat.overlay}</p>
+                )}
+                {observed(beat.motion) && (
+                  <p className="subtle">Motion · {beat.motion}</p>
+                )}
+                {observed(beat.transition) && (
+                  <p className="subtle">Transition · {beat.transition}</p>
+                )}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </section>
   );
 }
 
@@ -370,6 +448,32 @@ export function ReferenceDetail({
           {shortDate(item.createdAt)} · {sourceStatus[item.status]}
         </p>
       </div>
+      {!!item.followups?.length && (
+        <section className="review-note">
+          <h3>Follow-up directions</h3>
+          {item.followups.map((followup) => (
+            <p key={followup.id}>{followup.note}</p>
+          ))}
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await api(
+                  '/api/references/' + encodeURIComponent(item.id) + '/combine',
+                  'POST',
+                  {
+                    followups: item.followups?.map((f) => f.id),
+                  },
+                );
+                await refresh();
+              })
+            }
+          >
+            Combine with this Reel
+          </button>
+        </section>
+      )}
       {item.note && sourceTitle(item) !== item.note && (
         <p className="prose">{item.note}</p>
       )}
@@ -393,6 +497,7 @@ export function ReferenceDetail({
           View attachment
         </a>
       )}
+      {item.inspection && <ReferenceInspection value={item.inspection} />}
       {item.message && <p className="notice">{item.message}</p>}
       {item.status === 'received' && !studio.worker.online && (
         <p className="subtle">Waiting for the agent to connect.</p>
@@ -431,7 +536,11 @@ export function ReferenceDetail({
           </h3>
           {recommendation && (
             <>
-              <strong>{recommendedAccount?.name || recommendation.name}</strong>
+              <strong>
+                {recommendedAccount
+                  ? accountName(recommendedAccount)
+                  : recommendation.name}
+              </strong>
               {proposed && (
                 <p className="meta">Suggested handle · @{proposed.handle}</p>
               )}
@@ -483,7 +592,7 @@ export function ReferenceDetail({
                 <option value="">Select account</option>
                 {studio.accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name} · {platforms[a.platform]}
+                    {accountName(a)} · {platforms[a.platform]}
                   </option>
                 ))}
               </select>

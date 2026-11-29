@@ -5,7 +5,8 @@ ENV NODE_ENV=production \
     HOME=/home/node \
     CODEX_HOME=/home/node/.codex \
     REEL_RUNNER_STATE_DIR=/home/node/.local/state/reel-studio \
-    FFMPEG_PATH=/usr/bin/ffmpeg
+    FFMPEG_PATH=/usr/bin/ffmpeg \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/reel-browsers
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates espeak-ng ffmpeg fonts-dejavu-core git \
@@ -15,9 +16,12 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY media/package.json media/package-lock.json media/
-RUN npm ci --prefix media --no-audit --no-fund
+RUN npm ci --prefix media --no-audit --no-fund \
+    && node media/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/*
 COPY *.mjs ./
 COPY media/*.mjs media/
+COPY media/audio-tags.py media/
 COPY media/fonts/ media/fonts/
 
 USER node
