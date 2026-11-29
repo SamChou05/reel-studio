@@ -1,3 +1,4 @@
+import { createCueSheet } from './editor-cues.mjs';
 // A newly composed electronic rhythm section. Source timings and broad mix measurements
 // guide the arrangement. The notes, drums and transition sounds are synthesized here.
 const tau = 2 * Math.PI;
@@ -53,6 +54,7 @@ function groove(plan) {
   const db = levels.map((k) => k.db).sort((a, b) => a - b);
   return {
     duration,
+    sheet: createCueSheet(plan),
     gpu,
     cpu,
     seed,
@@ -63,6 +65,106 @@ function groove(plan) {
     bright: clamp((profile.brightnessHz ?? 1050) / 2400, 0.1, 1),
     tonal: clamp(profile.toneShare ?? 0.63, 0, 1)
   };
+}
+
+// Each tick is a sixteenth on the picture editor's clock. Early phrases leave space
+// for the product reveal. Later bars subdivide the same pulse into a quick response.
+function arrangeCueScore(g, sheet, add) {
+  const frames = sheet.clock.stepFrames,
+    fps = sheet.fps;
+  const root = g.gpu ? 38 : 40;
+  const chords = [0, -5, -2, -7],
+    motif = [0, 7, 3, 10, 5, 12, 7, 3];
+  const payoff = sheet.cues.find((c) => ['result-reveal', 'pixel-reveal'].includes(c.event));
+  const final = sheet.cues.find((c) => c.event === 'resolve');
+  const ending = final || payoff;
+  function play(kind, tick, steps, pitch, gain, pan = 0, front = false) {
+    if (frames[tick] == null || frames[tick + steps] == null) return;
+    const frame = frames[tick],
+      at = frame / fps;
+    if (!front && payoff && frame >= payoff.frame - 5 && frame < payoff.frame) return;
+    if (!front && ending && frame >= ending.frame - 3) return;
+    // Space between the drum kit and the action makes a distinct tap legible on a phone speaker.
+    const contact = !front && sheet.cues.some((c) => Math.abs(c.frame - frame) <= 1);
+    add(kind, at, (frames[tick + steps] - frame) / fps, pitch, gain * (contact ? 0.48 : 1), pan);
+  }
+  for (let tick = 0; tick < frames.length - 16 && frames[tick] / fps < g.duration; tick++) {
+    const step = tick % 16,
+      bar = Math.floor(tick / 16);
+    const fraction = frames[tick] / fps / g.duration;
+    const early = fraction < 0.27,
+      late = fraction > 0.69;
+    const chord = root + chords[bar % 4];
+    if (step === 0) play('foundation', tick, 16, chord, 0.24);
+    if ((early ? [0, 10] : late ? [0, 6, 10, 14] : [0, 7, 10]).includes(step))
+      play('kick', tick, 2, 0, step === 0 ? 0.77 : 0.55);
+    if (step === 12 || (step === 4 && !early)) {
+      play('snare', tick, 1, 0, 0.51, -0.09);
+      play('clap', tick, 1, 0, 0.28, 0.28);
+    }
+    if (step % (early ? 4 : 2) === (early ? 2 : 0))
+      play(
+        'hat',
+        tick,
+        1,
+        0,
+        (step % 4 === 2 ? 0.15 : 0.1) * (0.8 + g.bright * 0.25),
+        step % 4 ? 0.36 : -0.28
+      );
+    if ((!early && step % 4 === 3) || (late && step % 4 === 1))
+      play('shaker', tick, 1, 0, late ? 0.072 : 0.055, step % 4 === 1 ? 0.48 : -0.4);
+    if ((early ? [0, 7, 12] : late ? [0, 3, 6, 8, 11, 14] : [0, 6, 8, 13]).includes(step))
+      play(
+        'bass',
+        tick,
+        step % 8 === 0 ? 3 : 1,
+        chord + (step === 6 || step === 7 ? 7 : step === 11 ? 12 : 0),
+        step % 8 ? 0.42 : 0.54
+      );
+    if (step === 0 || (!early && step === 10))
+      for (const [j, n] of [0, bar % 4 === 1 ? 4 : 3, 7, 10].entries())
+        play(
+          'keys',
+          tick,
+          step === 0 ? 5 : 2,
+          chord + 24 + n,
+          step === 0 ? 0.14 : 0.088,
+          [-0.52, 0.4, -0.24, 0.58][j]
+        );
+    if ((early ? [9] : late ? [2, 5, 9, 13] : [3, 9]).includes(step)) {
+      // When an action has the lead, let its pitched reply replace the repeating motif.
+      const frame = frames[tick];
+      if (!sheet.cues.some((c) => c.frame >= frame - 5 && c.frame <= frame + 2))
+        play(
+          'lead',
+          tick,
+          step === 9 ? 2 : 1,
+          chord + 24 + motif[(bar * 3 + step) % motif.length],
+          0.2,
+          step > 8 ? 0.21 : -0.21
+        );
+    }
+  }
+  for (const c of sheet.cues) {
+    if (c.tick == null) continue;
+    if (c.event === 'cooler-unlatch') play('rim', c.tick, 1, root + 33, 0.28, -0.19, true);
+    if (c.event === 'cooler-lift') {
+      play('tom', c.tick, 2, root + 9, 0.37, -0.12, true);
+      play('lead', c.tick + 2, 2, root + 31, 0.25, 0.28);
+    }
+    if (['lane-ignite', 'packet-launch', 'fetch', 'decode', 'register-read', 'compute'].includes(c.event)) {
+      const degree = [0, 3, 7, 10][c.index % 4];
+      play('lead', c.tick, 1, root + 24 + degree, 0.2, c.index % 2 ? 0.18 : -0.2, true);
+      if (c.index === 0) play('keys', c.tick + 2, 2, root + 31, 0.18, 0.33);
+    }
+    if (['output-write', 'writeback'].includes(c.event))
+      play('spark', c.tick, 1, root + 24 + [0, 5, 7, 12][c.index % 4], 0.34, (c.index - 1.5) * 0.2, true);
+    if (c === payoff || c === final) {
+      play('kick', c.tick, 3, 0, c === payoff ? 0.9 : 0.6, 0, true);
+      for (const [j, n] of (c === payoff ? [0, 7, 15, 19] : [0, 7, 12]).entries())
+        play('keys', c.tick, c === payoff ? 5 : 4, root + 12 + n, 0.24, (j - 1.5) * 0.22, true);
+    }
+  }
 }
 
 function arrange(plan, g) {
@@ -78,6 +180,10 @@ function arrange(plan, g) {
       pan,
       seed: (g.seed + Math.imul(notes.length + 1, 8191)) >>> 0
     });
+  }
+  if (g.sheet.cues.length) {
+    arrangeCueScore(g, g.sheet, add);
+    return notes;
   }
   const bar = 4 * g.beat,
     step = g.beat / 4;
@@ -340,7 +446,10 @@ export function originalInstrumental(plan, rate, start, count, sideOut) {
     side = sideOut ? new Float32Array(size) : null;
   for (const event of arrange(plan, g)) voice(event, rate, mid, side, g.bright);
   let power = 0,
-    cursor = 0;
+    cursor = 0,
+    action = 0;
+  const key = g.sheet.cues;
+  const payoff = key.find((c) => ['pixel-reveal', 'result-reveal'].includes(c.event));
   for (let i = 0; i < size; i++) {
     const t = i / rate;
     while (cursor + 1 < g.levels.length && g.levels[cursor + 1].at <= t) cursor++;
@@ -350,7 +459,19 @@ export function originalInstrumental(plan, rate, start, count, sideOut) {
         b = g.levels[cursor + 1] || a;
       const blend = clamp((t - a.at) / (b.at - a.at || 1), 0, 1);
       const above = g.levels.length > 1 ? a.db + blend * (b.db - a.db) - g.referenceDb : 0;
-      gain = 10 ** (clamp(above, -24, 4) / 20);
+      gain = 10 ** (clamp(above, -44, 4) / 20);
+    }
+    if (key.length) {
+      while (action + 1 < key.length && t - key[action].at > 0.125) action++;
+      const delta = t - key[action].at;
+      if (delta >= -0.045 && delta < 0.12) {
+        const amount = delta < 0 ? (delta + 0.045) / 0.045 : 1 - delta / 0.12;
+        gain *= 1 - 0.25 * Math.max(0, amount);
+      }
+      if (payoff && t >= payoff.at - 0.205 && t < payoff.at) {
+        // Pull the entire band back before the reveal, including ringing tails.
+        gain *= 1 - 0.9 * Math.min(1, (t - payoff.at + 0.205) / 0.035);
+      }
     }
     mid[i] *= gain;
     if (side) side[i] *= gain;
@@ -358,7 +479,7 @@ export function originalInstrumental(plan, rate, start, count, sideOut) {
   }
   // Master over the full arrangement so a trimmed export is the same performance.
   // A gentle peak knee leaves headroom for AAC and the later narration mix.
-  const targetDb = clamp(g.referenceDb, -18, -15.1);
+  const targetDb = clamp(g.referenceDb, -26, -15.1);
   const master = clamp(10 ** (targetDb / 20) / Math.sqrt(power / Math.max(1, size) || 1), 0.18, 2.4);
   const output = new Float32Array(count),
     offset = Math.round(start * rate);

@@ -1,3 +1,4 @@
+import { createCueSheet } from './media/editor-cues.mjs';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,6 +106,34 @@ function sourceLimitation(mode, hasURL) {
   }
 }
 
+function visualDirection(note) {
+  for (const clause of String(note || '').split(/[.!?;\n]|\bbut\b/i)) {
+    if (/\b(?:avoid|without|skip|no|never|not|don't|stop using)\b/i.test(clause)) continue;
+    if (/\b(?:chunky|blocky|low[- ]res(?:olution)?|old[- ]school)\b.*\bpixel|\bpixel(?:ly|ated)\b/i.test(clause)) return 'pixel-score';
+    if (/\b(?:rich|detailed|layered|painted)\b.*\b(?:illustration|cutaway)|\billustrated cutaways?\b/i.test(clause)) return 'illustrated';
+  }
+  return '';
+}
+
+function motionArc(...instructions) {
+  for (const candidate of instructions) {
+    const words = String(candidate || '');
+    if (
+      /\b(?:constant tempo|steady tempo|steady pace|no accelerando|do(?: not|n.t) speed up)\b/i.test(
+        words,
+      )
+    )
+      return 'steady';
+    if (
+      /\b(?:speeds? up|speeding up|sped up|accelerando|accelerat(?:e|es|ed|ing|ion)|get(?:s|ting)? faster|build(?:s|ing)? (?:in )?(?:speed|pace|tempo)|increas(?:e|es|ing) (?:the )?(?:speed|pace|tempo)|faster (?:toward|as|near)|quickens?)\b/i.test(
+        words,
+      )
+    )
+      return 'accelerating';
+  }
+  return 'reference';
+}
+
 export async function performJob({
   studio,
   job,
@@ -139,6 +168,11 @@ export async function performJob({
       await writeFile(referencePath, await studio.media(ref.attachmentId), { mode: 0o600 });
     }
     return media.analyzeReference({ url: ref.url, note: ref.note, referencePath, workDir });
+  }
+  if(job.type === 'learn') {
+    if(job.learning.kind==='edit') return {suggestions:[]};
+    const {extractCreativePreferences}=await import('./account-learning.mjs');
+    return {suggestions:await extractCreativePreferences({feedback:job.learning.feedback,kind:job.learning.kind,preferences:job.memory || []})};
   }
   if (job.type === 'analyze') {
     const raw = await analyze();
@@ -183,11 +217,26 @@ export async function performJob({
       const reference = await analyze();
       if (!reference.usable || footageNeeded(ref, reference))
         return { needsSource: true, error: sourceLimitation(reference.mode, !!ref.url) };
+      const revisionNote = job.draft.revisionDirection || '';
+      const preferences = job.memory || [];
+      const profileMode = job.account?.visualMode;
+      const learnedVisual = preferences.filter((entry) => entry.dimension === 'visual')
+        .map((entry) => visualDirection(entry.preference)).find(Boolean);
+      const visualMode = visualDirection(revisionNote) || visualDirection(ref.note) ||
+        (profileMode && profileMode !== 'reference' ? profileMode : learnedVisual) || 'reference';
+      const profileStyle =
+        visualMode === 'pixel-score'
+          ? 'Use chunky, low-resolution pixel art with a consistent limited palette and readable sprite motion.'
+          : visualMode === 'illustrated'
+            ? 'Use illustrated cutaways with rich, layered pixel art.'
+            : '';
       plan = await media.planDraft({
         reference,
         account: job.account,
+        preferences,
         note: [
           ref.note,
+          profileStyle,
           job.draft.revisionDirection &&
             'Changes requested for this cut: ' + job.draft.revisionDirection,
         ]
@@ -196,8 +245,23 @@ export async function performJob({
         direction: job.draft.direction || '',
         workDir,
       });
+      if (preferences.length) plan = { ...plan, accountPreferences: preferences };
+      if (plan.format === 'pixel-explainer' && visualMode !== 'reference') {
+        plan = {
+          ...plan,
+          visualMode,
+          motionArc: motionArc(
+            revisionNote,
+            ref.note,
+            ...preferences.filter((entry) => entry.dimension === 'pacing').map((entry) => entry.preference),
+            job.account?.tone,
+            reference.formatBlueprint?.pacing,
+          ),
+        };
+      }
     }
     if (
+      plan.visualMode !== 'pixel-score' &&
       plan.format === 'pixel-explainer' &&
       (firstRender || plan.artDirection) &&
       media.prepareDraftArt
@@ -209,6 +273,9 @@ export async function performJob({
         workDir,
       });
       plan = { ...plan, artDirection };
+    }
+    if (plan.visualMode === 'pixel-score' && !plan.editorCues) {
+      plan = { ...plan, editorCues: createCueSheet(plan) };
     }
     const overlayTitle = job.draft.plan && job.draft.title !== plan.title ? job.draft.title : undefined;
     const rendered = await media.renderDraft({

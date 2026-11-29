@@ -1,6 +1,7 @@
 // The working diagrams are drawn on a 160-pixel-wide instrument plate.
 // Integer pixels keep moving parts, annotations and edges coherent on playback.
 import { createCanvas } from '@napi-rs/canvas';
+import { createPixelMotion } from './pixel-motion.mjs';
 
 const W = 160,
   H = 148,
@@ -245,13 +246,7 @@ function pump(c, time, stage) {
   for (const { s, q, fluidMin, fluidMax } of sections) {
     const phase = (((s - time * 0.66 * midway) % 17) + 17) % 17;
     if (phase < 2.4 && fluidMax - fluidMin > 2.5)
-      radial(
-        c,
-        q,
-        (fluidMin + fluidMax) / 2,
-        Math.min(fluidMax, (fluidMin + fluidMax) / 2 + 1),
-        theme.mint
-      );
+      radial(c, q, (fluidMin + fluidMax) / 2, Math.min(fluidMax, (fluidMin + fluidMax) / 2 + 1), theme.mint);
   }
   for (const r of rollers) {
     line(c, hubX, hubY + 1, r.x, r.y + 2, theme.dark, 9);
@@ -320,15 +315,7 @@ function pump(c, time, stage) {
     );
   } else {
     const angle = Math.max(Math.PI, ((Math.atan2(active.y - hubY, active.x - hubX) + TAU) % TAU) - 0.65);
-    leader(
-      c,
-      'REFILL',
-      8,
-      13,
-      hubX + midway * Math.cos(angle),
-      hubY + midway * Math.sin(angle),
-      theme.mint
-    );
+    leader(c, 'REFILL', 8, 13, hubX + midway * Math.cos(angle), hubY + midway * Math.sin(angle), theme.mint);
   }
 }
 const weightX = (w) => 27 + w * 17.8,
@@ -504,7 +491,7 @@ function coolingFan(c, x, y, a) {
   disk(c, x, y, 4, '#243c4a');
   disk(c, x, y, 2, '#d6c9a5');
 }
-function gpuCard(c, p, time) {
+function gpuCard(c, p, time, motion) {
   plate(c, '#20373a', '#314c4c');
   boardTraces(c);
   block(c, 15, 48, 126, 53, silicon.board, '#658f82');
@@ -534,57 +521,239 @@ function gpuCard(c, p, time) {
     );
   block(c, 66, 58, 29, 29, '#4b7771', '#a49873');
   dieBlocks(c, 72, 64, 17, 17);
-  const lift = ease((p - 0.18) / 0.54);
+  const lift = motion ? motion.travel('cooler-lift', undefined, 28, 13) : ease((p - 0.18) / 0.54);
+  const unlocked = motion?.travel('cooler-unlatch', undefined, 12, 5) || 0;
+  const windup = motion?.anticipation('cooler-lift') || 0;
+  const liftDistance = motion ? 40 : 31;
+  const cy = 72 - lift * liftDistance + Math.round(windup * 2);
+  // The cooler remains a solid object as it rises. The separating pins expose the gap.
+  if (motion && lift > 0) {
+    for (const x of [36, 119]) {
+      for (let y = cy + 23; y < 66; y += 5) rect(c, x, y, 1, 2, '#56797b');
+    }
+    block(c, 63, 58, 35, 31, '#477d70', '#9cba9e');
+    dieBlocks(c, 69, 62, 23, 22);
+  }
   c.save();
-  c.globalAlpha = 1 - lift;
-  const cy = 72 - lift * 31;
+  c.globalAlpha = motion ? 1 : 1 - lift;
   block(c, 26, cy - 20, 104, 40, '#465d6e', silicon.metal);
   for (let x = 27; x < 130; x += 4) line(c, x, cy - 16, x + 6, cy + 15, '#546f7d');
   coolingFan(c, 55, cy, time * 2);
   coolingFan(c, 102, cy, time * 2 + 0.4);
+  if (motion) {
+    const wake = motion.flash(['hook', 'resolve'], undefined, 8);
+    if (wake > 0) {
+      for (const fx of [55, 102]) {
+        const color = wake > 0.55 ? silicon.cold : '#6d9392';
+        disk(c, fx, cy, 4, color);
+        disk(c, fx, cy, 2, theme.paper);
+        for (const dir of [-1, 1]) line(c, fx + dir * 14, cy - 14, fx + dir * 18, cy - 18, color, 2);
+      }
+    }
+    for (const dir of [-1, 1]) {
+      const x = dir < 0 ? 29 : 125;
+      const travel = Math.round(unlocked * 8) * dir;
+      block(c, x - 2 + travel, cy - 3, 5, 11, unlocked ? '#cc914e' : '#697d82', silicon.gold);
+      rect(c, x - 1 + travel, cy, 3, 4, '#eff0bd');
+      if (motion.flash('cooler-unlatch') > 0.25) {
+        line(c, x + travel + dir * 5, cy + 1, x + travel + dir * 12, cy - 3, silicon.gold, 2);
+        line(c, x + travel + dir * 3, cy - 5, x + travel + dir * 4, cy - 11, silicon.silver);
+      }
+    }
+  }
   c.restore();
   if (lift > 0.6) {
     leader(c, 'GPU DIE', 8, 13, 80, 72, silicon.gold);
     leader(c, 'MEMORY', 124, 124, 120, 87, silicon.cold, true);
   } else annotation(c, 'GRAPHICS CARD', 44, 124, silicon.silver);
 }
-function gpuGrid(c, time, p) {
+function gpuGrid(c, time, p, motion) {
   plate(c, '#20373a', '#314c4c');
   block(c, 30, 21, 100, 108, '#2e5555', '#93ad9b');
   block(c, 38, 29, 84, 92, '#243c43', '#b29d70');
-  const row = Math.min(3, Math.floor(p * 4)),
+  const ignitions = motion
+    ?.named(['lane-ignite', 'packet-launch', 'compute'])
+    .filter((cue) => cue.frame <= motion.frame);
+  const row = ignitions ? (ignitions.length - 1) % 4 : Math.min(3, Math.floor(p * 4)),
     pulse = (Math.sin(time * 3) + 1) / 2;
   for (let j = 0; j < 4; j++)
     for (let i = 0; i < 4; i++) {
       const x = 44 + i * 19,
         y = 38 + j * 18,
         active = j === row;
-      block(c, x, y, 14, 13, active ? '#548b81' : '#3c5863', active ? silicon.cold : '#6e8489');
+      const hit = active && motion?.flash(['lane-ignite', 'compute', 'packet-launch']) > 0.2;
+      block(
+        c,
+        x,
+        y,
+        14,
+        13,
+        hit ? '#cae6c0' : active ? '#548b81' : '#3c5863',
+        active ? silicon.cold : '#6e8489'
+      );
       for (let k = 0; k < 3; k++)
-        line(
-          c,
-          x + 3,
-          y + 3 + k * 3,
-          x + 10,
-          y + 3 + k * 3,
-          active && pulse > 0.25 ? '#adf1cd' : '#789594'
-        );
+        line(c, x + 3, y + 3 + k * 3, x + 10, y + 3 + k * 3, active && pulse > 0.25 ? '#adf1cd' : '#789594');
     }
-  leader(c, 'LANES', 6, 10, 47, 44 + row * 18, silicon.cold);
+  if (row >= 0) leader(c, 'LANES', 6, 10, 47, 44 + row * 18, silicon.cold);
   annotation(c, 'COMPUTE ARRAY', 53, 135, silicon.silver);
 }
-function gpuLanes(c, stage, p) {
+
+// One continuous low-resolution die. Let the audience follow the same input through
+// its sectioned arithmetic block, then widen to the neighboring independent rows.
+const dieWorlds = new WeakMap();
+function makeDieWorld() {
+  const world = createCanvas(460, 186),
+    c = world.getContext('2d');
+  rect(c, 0, 0, 460, 186, '#182f42');
+  for (let i = 0; i < 17; i++) {
+    const x = 3 + i * 28;
+    block(c, x, 6, 24, 14, '#33595b', '#5c827c');
+    for (let k = 0; k < 3; k++) rect(c, x + 3, 9 + k * 3, 17 - 3 * (i % 3), 1, '#71958b');
+    rect(c, x + 6, 21, 2, 149, '#294957');
+    block(c, x, 166, 24, 12, '#354e61', '#65808b');
+  }
+  for (let row = 0; row < 4; row++) {
+    const y = 37 + 35 * row;
+    rect(c, 0, y - 4, 460, 9, '#314e59');
+    for (let x = -4; x < 460; x += 10) rect(c, x, y + 5, 5, 2, '#557071');
+    block(c, 7, y - 13, 50, 27, '#354f5f', '#84a69e');
+    rect(c, 13, y - 6, 33, 13, '#233b48');
+    text(c, String(row + 1), 29, y - 2, silicon.cold);
+    for (const x of [74, 94, 114]) {
+      block(c, x, y - 9, 13, 18, '#4a6a6c', '#89a697');
+      line(c, x + 3, y - 5, x + 9, y + 5, '#6d8c81', 2);
+    }
+    // A drawn section through the functional block: entry contacts, arithmetic unit, exit contacts.
+    block(c, 153, y - 14, 130, 29, '#42605f', '#9aaf94');
+    rect(c, 160, y - 9, 25, 19, '#263f4e');
+    for (let k = 0; k < 5; k++) rect(c, 162 + k * 4, y - 5, 2, 10, '#70a292');
+    polygon(
+      c,
+      [
+        [188, y - 11],
+        [204, y - 11],
+        [214, y - 4],
+        [224, y - 11],
+        [251, y - 11],
+        [245, y + 11],
+        [201, y + 11]
+      ],
+      '#b2825d'
+    );
+    polygon(
+      c,
+      [
+        [192, y - 9],
+        [204, y - 9],
+        [214, y - 2],
+        [225, y - 9],
+        [248, y - 9],
+        [243, y + 8],
+        [203, y + 8]
+      ],
+      '#536d67'
+    );
+    text(c, '2X+1', 213, y, theme.paper);
+    for (let k = 0; k < 4; k++) rect(c, 254 + k * 5, y - 6, 3, 14, '#8c9f84');
+    for (const x of [306, 330]) {
+      block(c, x, y - 10, 18, 21, '#46626b', '#819293');
+      rect(c, x + 4, y - 7, 10, 15, '#2c4759');
+    }
+    block(c, 366, y - 13, 74, 27, '#645e4b', '#b5a37c');
+    rect(c, 373, y - 7, 57, 16, '#34464b');
+    for (let k = 0; k < 8; k++) rect(c, 376 + k * 6, y + 5, 3, 2, '#8e8d71');
+  }
+  return world;
+}
+function diePayload(c, x, y, value, computed) {
+  const edge = computed ? silicon.gold : silicon.cold;
+  rect(c, x - 18, y - 2, 15, 5, computed ? '#856f4e' : '#447e79');
+  rect(c, x - 12, y - 4, 7, 9, computed ? '#b29662' : '#679e92');
+  block(c, x - 7, y - 7, 15, 15, '#243c4b', edge);
+  rect(c, x - 5, y - 5, 11, 11, computed ? '#7b694d' : '#3e716e');
+  text(c, String(value), x - 1, y - 2, theme.paper);
+}
+function gpuDispatch(c, motion, travel, time) {
+  const launches = motion.named('packet-launch');
+  const fired = launches.filter((hit) => hit.frame <= motion.frame);
+  if (!fired.length) {
+    gpuGrid(c, time, travel, motion);
+    return;
+  }
+  let world = dieWorlds.get(c);
+  if (!world) {
+    world = { base: makeDieWorld(), live: createCanvas(460, 186) };
+    dieWorlds.set(c, world);
+  }
+  const shot = Math.min(3, fired.length - 1);
+  const age = motion.frame - fired.at(-1).frame;
+  const span = launches[shot + 1] ? launches[shot + 1].frame - fired.at(-1).frame : 29;
+  const t = clamp(age / Math.max(3, span));
+  // A slightly eased tracking move. Each cut maintains left-to-right screen direction.
+  const move = 0.5 * t + 0.5 * ease(t);
+  const from = [32, 128, 231, 316],
+    to = [128, 231, 316, 404];
+  const packetX = from[shot] + move * (to[shot] - from[shot]);
+  const ctx = world.live.getContext('2d');
+  ctx.drawImage(world.base, 0, 0);
+  for (let row = 0; row < 4; row++) {
+    const y = 37 + row * 35,
+      calculated = packetX >= 221;
+    diePayload(ctx, packetX, y, calculated ? 2 * (row + 1) + 1 : row + 1, calculated);
+    if (packetX >= 388) text(ctx, String(2 * (row + 1) + 1), 408, y - 3, silicon.gold);
+  }
+  // At first we see the joint die, then a higher magnification of one lane and its ALU.
+  // The last cut physically pulls away, revealing three concurrent packets below it.
+  const widths = [132, 101, 88, 190];
+  const width = widths[shot] + (shot === 3 ? 22 * move : 0),
+    height = (width * H) / W;
+  const cx = clamp(packetX + 0.06 * width, width / 2, 460 - width / 2);
+  const cy = [48, 40, 40, 91][shot];
+  c.save();
+  c.imageSmoothingEnabled = false;
+  c.drawImage(
+    world.live,
+    Math.round(cx - width / 2),
+    Math.round(clamp(cy - height / 2, 0, Math.max(0, 186 - height))),
+    Math.round(width),
+    Math.min(186, Math.round(height)),
+    0,
+    4,
+    W,
+    H - 8
+  );
+  c.restore();
+  // Fixed plate captions are held clear of the tracked part as the die moves underneath them.
+  const labels = ['FOLLOW ONE INPUT', 'INSIDE ONE LANE', 'AFTER 2X+1', 'FOUR LANES'];
+  const label = labels[shot];
+  rect(c, 4, 7, label.length * 4 + 7, 11, '#172e40');
+  text(c, label, 8, 10, shot < 2 ? silicon.cold : silicon.gold);
+}
+function gpuLanes(c, stage, p, motion) {
   plate(c, '#20373a', '#314c4c');
   text(c, 'INPUT', 7, 10, silicon.cold);
   text(c, 'OUTPUT', 7, 133, silicon.gold);
   const inputs = [1, 2, 3, 4];
   const xs = [32, 64, 96, 128];
-  const inputTravel = stage === 2 ? ease((p - 0.12) / 0.54) : 1;
-  const outputTravel = stage === 3 ? ease((p - 0.15) / 0.6) : 0;
+  const computeFrame = motion?.named(['compute', 'lane-ignite'])[0]?.frame;
+  const inputTravel =
+    stage !== 2
+      ? 1
+      : motion && Number.isFinite(computeFrame)
+        ? ease((motion.frame - computeFrame + 8) / 8)
+        : ease((p - 0.12) / 0.54);
   for (let i = 0; i < 4; i++) {
     const x = xs[i],
       v = inputs[i],
       out = 2 * v + 1;
+    const indexedWrites = motion?.named('output-write').length > 1;
+    const write = motion?.named('output-write', indexedWrites ? i : undefined)[0];
+    const outputTravel =
+      stage !== 3 ? 0 : write ? clamp((motion.frame - write.frame + 4) / 4) : ease((p - 0.15) / 0.6);
+    const hit =
+      stage === 3
+        ? motion?.flash('output-write', indexedWrites ? i : undefined, 5) || 0
+        : motion?.flash(['compute', 'lane-ignite'], undefined, 5) || 0;
     trace(
       c,
       [
@@ -603,11 +772,31 @@ function gpuLanes(c, stage, p) {
     );
     block(c, x - 6, 22, 13, 13, '#25484d', '#74a59b');
     text(c, v, x - 1, 26, silicon.silver);
-    const active = stage === 2 ? inputTravel > 0.65 : outputTravel < 0.45;
-    block(c, x - 13, 61, 27, 21, active ? '#4d8276' : '#35545b', active ? silicon.cold : '#6e8e89');
-    text(c, '2X+1', x - 7, 69, active ? '#e8f4d6' : '#b5cebd');
+    const active =
+      stage === 2
+        ? motion?.named('lane-ignite').length
+          ? !!motion.latest('lane-ignite')
+          : inputTravel > 0.65
+        : outputTravel < 0.45;
+    if (motion && hit > 0.2) {
+      rect(c, x - 15, 58, 31, 27, '#357f77');
+      for (const side of [-1, 1]) rect(c, x + side * 14 - 1, 65, 2, 12, silicon.gold);
+    }
+    block(
+      c,
+      x - 13,
+      61,
+      27,
+      21,
+      hit > 0.55 ? '#b7efcf' : active ? '#4d8276' : '#35545b',
+      active ? silicon.cold : '#6e8e89'
+    );
+    text(c, '2X+1', x - 7, 69, hit > 0.55 ? '#243e43' : active ? '#e8f4d6' : '#b5cebd');
     block(c, x - 7, 112, 15, 13, '#344b4b', outputTravel > 0.94 ? silicon.gold : '#58756f');
-    if (outputTravel > 0.94) text(c, out, x - 1, 116, silicon.gold);
+    if (outputTravel > 0.94) {
+      if (motion) rect(c, x - 5, 114, 11, 9, '#706149');
+      text(c, out, x - 1, 116, silicon.gold);
+    }
     if (stage === 2 && inputTravel < 0.97)
       packet(
         c,
@@ -632,7 +821,7 @@ function gpuLanes(c, stage, p) {
       );
   }
 }
-function cpuPackage(c, p) {
+function cpuPackage(c, p, motion) {
   plate(c, '#29353d', '#3c4a51');
   boardTraces(c);
   block(c, 39, 30, 82, 82, '#39665f', '#92b39c');
@@ -646,13 +835,19 @@ function cpuPackage(c, p) {
   for (const y of [37, 99]) for (let x = 48; x < 117; x += 7) block(c, x, y, 4, 4, '#ac9471', '#d2bf8b');
   block(c, 50, 44, 60, 51, '#284846', '#a48b69');
   dieBlocks(c, 54, 49, 52, 40);
-  const lift = ease((p - 0.17) / 0.54);
+  const lift = motion ? motion.travel('cooler-lift', undefined, 25, 13) : ease((p - 0.17) / 0.54);
   c.save();
-  c.globalAlpha = 1 - lift;
+  c.globalAlpha = motion ? 1 : 1 - lift;
+  if (motion) c.translate(Math.round(lift * 43), -Math.round(lift * 23));
   const y = 39 - 24 * lift;
   block(c, 47, y, 66, 63, '#9eafb3', '#d8dcd4');
   rect(c, 49, y + 3, 62, 3, '#bac7c5');
   text(c, 'CPU', 74, y + 29, '#52656c');
+  if (motion) {
+    const release = motion.travel('cooler-unlatch', undefined, 9, 5);
+    rect(c, 43 - Math.round(release * 6), y + 19, 4, 20, silicon.gold);
+    rect(c, 113 + Math.round(release * 6), y + 19, 4, 20, silicon.gold);
+  }
   c.restore();
   if (lift > 0.55) leader(c, 'ONE CORE', 7, 13, 67, 59, silicon.gold);
   annotation(c, 'PROCESSOR PACKAGE', 47, 129, silicon.silver);
@@ -750,17 +945,22 @@ function cpuPath(c, stage, p) {
 
 // Close-ups selected by the mapped beat. Blocks represent the example's logical path,
 // independently of a particular vendor's die floorplan or binary instruction encoding.
-function gpuMemory(c, p) {
+function gpuMemory(c, p, motion) {
   plate(c, '#20373a', '#314c4c');
   block(c, 8, 30, 49, 85, '#31534f', '#92ac9b');
   text(c, 'MEMORY', 20, 36, silicon.silver);
   block(c, 103, 30, 49, 85, '#33505b', '#83a79f');
   text(c, 'INPUTS', 116, 36, silicon.silver);
   for (let i = 0; i < 4; i++) {
+    const launches = motion?.named('packet-launch') || [];
+    const indexed = launches.length > 1;
+    const cueIndex = indexed ? Math.min(i, launches.length - 1) : undefined;
+    const t = launches.length ? motion.travel('packet-launch', cueIndex, 21, 9) : ease((p - i * 0.08) / 0.55);
+    const hit = launches.length && motion.flash('packet-launch', cueIndex) > 0.4;
     const y = 54 + i * 14,
       x0 = 52,
       x1 = 105,
-      done = p > 0.25 + 0.11 * i;
+      done = motion ? t >= 0.98 : p > 0.25 + 0.11 * i;
     rect(c, 15, y - 3, 35, 9, '#243b40');
     text(c, i + 1, 30, y - 1, silicon.cold);
     trace(
@@ -773,7 +973,15 @@ function gpuMemory(c, p) {
     );
     rect(c, 110, y - 3, 35, 9, '#263a42');
     if (done) text(c, i + 1, 126, y - 1, silicon.gold);
-    const t = ease((p - i * 0.08) / 0.55);
+    if (hit) {
+      rect(c, 47, y - 3, 5, 7, silicon.cold);
+      line(c, 44, y - 7, 49, y - 4, silicon.silver);
+      line(c, 44, y + 7, 49, y + 4, silicon.silver);
+    }
+    if (motion && t > 0 && t < 0.98) {
+      const xx = 58 + t * (x1 - 5 - 58);
+      rect(c, xx - 9, y - 1, 7, 3, '#468780');
+    }
     if (t < 0.98)
       packet(
         c,
@@ -787,7 +995,7 @@ function gpuMemory(c, p) {
       );
   }
 }
-function gpuSingleLane(c, p) {
+function gpuSingleLane(c, p, motion) {
   plate(c, '#20373a', '#314c4c');
   annotation(c, 'ONE EXAMPLE LANE', 46, 17, silicon.silver);
   const nodes = [
@@ -796,6 +1004,14 @@ function gpuSingleLane(c, p) {
     [106, 'ADD 1', '5'],
     [142, 'OUT', '5']
   ];
+  const compute = motion?.named('compute')[0];
+  const load = motion?.named('lane-ignite')[0];
+  if (load && compute) {
+    if (motion.frame < load.frame) p = 0;
+    else if (motion.frame < compute.frame)
+      p = 0.23 + 0.4 * ease((motion.frame - load.frame) / (compute.frame - load.frame));
+    else p = 0.7 + 0.3 * motion.travel('compute', undefined, 12, 6);
+  }
   for (const [i, [x, label, value]] of nodes.entries()) {
     const active = p >= i * 0.23;
     text(c, label, x - label.length * 2, 49, silicon.silver);
@@ -813,27 +1029,58 @@ function gpuSingleLane(c, p) {
   }
   text(c, '2 X 2 + 1 = 5', 55, 107, silicon.gold);
 }
-function gpuPixels(c, p) {
+function gpuPixels(c, p, motion) {
   plate(c, '#20373a', '#314c4c');
   text(c, 'INPUT PIXELS', 20, 28, silicon.silver);
   text(c, 'OUTPUT PIXELS', 95, 28, silicon.silver);
+  const reveals = motion?.named(['output-write', 'pixel-reveal', 'result-reveal']) || [];
   for (const [j, base] of [20, 94].entries()) {
     block(c, base, 46, 48, 48, '#203638', '#87a998');
     for (let k = 0; k < 4; k++) {
-      const v = j ? 2 * (k + 1) + 1 : k + 1,
-        lit = !j || p > (k % 2) * 0.07 + 0.22;
+      const v = j ? 2 * (k + 1) + 1 : k + 1;
+      const written = reveals.length > 1 ? reveals.find((cue) => cue.index === k) : reveals[0];
+      const age = written ? motion.frame - written.frame : -1;
+      const lit = !j || (reveals.length ? age >= 0 : p > (k % 2) * 0.07 + 0.22);
       const light = Math.round(36 + v * 19);
-      const color =
-        'rgb(' + light + ',' + Math.min(255, light + 7) + ',' + Math.min(255, light + 4) + ')';
+      const color = 'rgb(' + light + ',' + Math.min(255, light + 7) + ',' + Math.min(255, light + 4) + ')';
       const x = base + 3 + (k % 2) * 22,
         y = 49 + Math.floor(k / 2) * 22;
       rect(c, x, y, 20, 20, lit ? color : '#293940');
+      if (j && age >= 0 && age < 4) {
+        line(c, x, y, x + 19, y, silicon.gold, 2);
+        line(c, x, y, x, y + 18, silicon.gold, 2);
+      }
       if (lit) text(c, v, x + 8, y + 7, light > 120 ? '#223537' : theme.paper);
     }
   }
   arrow(c, 73, 71, 88, 71, silicon.gold);
   text(c, '2X+1', 73, 84, silicon.gold);
   annotation(c, 'TOY BRIGHTNESS LEVELS', 38, 119, silicon.silver);
+}
+
+function pixelPicture(c, progress) {
+  // Four source brightness levels, each transformed by 2x+1. The large example
+  // repeats the same per-pixel operation over a recognizable four-tone landscape.
+  const input = ['#182b39', '#344852', '#45575a', '#657168'];
+  const output = ['#253841', '#637779', '#a1b7aa', '#e3e7c3'];
+  const x0 = 13,
+    y0 = 33,
+    cell = 4,
+    nx = 33,
+    ny = 19;
+  block(c, x0 - 3, y0 - 3, nx * cell + 6, ny * cell + 6, '#243f47', silicon.metal);
+  const edge = Math.ceil(progress * (nx + 5));
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      const far = y >= 11 - Math.max(0, 8 - Math.abs(x - 9)) * 0.7;
+      const near = y >= 17 - Math.max(0, 12 - Math.abs(x - 24)) * 0.85;
+      const sun = (x - 24) ** 2 + (y - 5) ** 2 <= 9;
+      const v = near ? 0 : far ? 1 : sun ? 3 : 2;
+      const advanced = x + Math.floor((ny - 1 - y) / 5) < edge;
+      rect(c, x0 + x * cell, y0 + y * cell, cell, cell, (advanced ? output : input)[v]);
+    }
+  }
+  annotation(c, 'SAME RULE / EVERY PIXEL', 35, 124, silicon.silver);
 }
 function cpuDecode(c, p) {
   plate(c, '#29353d', '#3c4a51');
@@ -943,12 +1190,12 @@ function cpuNext(c, p) {
 const gpuViews = {
   package: (c, p, t) => gpuCard(c, Math.min(0.16, p * 0.16), t),
   cutaway: (c, p, t) => gpuCard(c, 0.14 + 0.86 * p, t),
-  memory: gpuMemory,
+  memory: (c, p) => gpuMemory(c, p),
   dispatch: (c, p, t) => gpuGrid(c, t, p),
-  'one-lane': gpuSingleLane,
+  'one-lane': (c, p) => gpuSingleLane(c, p),
   lanes: (c, p) => gpuLanes(c, 2, p),
   outputs: (c, p) => gpuLanes(c, 3, p),
-  payoff: gpuPixels
+  payoff: (c, p) => gpuPixels(c, p)
 };
 const cpuViews = {
   package: (c, p) => cpuPackage(c, Math.min(0.16, p * 0.16)),
@@ -1003,10 +1250,24 @@ function general(c, scene, local, p, drawMark) {
   });
 }
 export const pixelBackground = (diagram) => (diagram === 'gradient-descent' ? '#1d2030' : '#17262d');
+export function scorePlateBackground(scene) {
+  const v = scene.presentation?.view;
+  if (v === 'package') return '#0b1632';
+  if (['cutaway', 'memory', 'fetch'].includes(v)) return '#102042';
+  if (['payoff', 'outputs', 'writeback'].includes(v)) return '#102f47';
+  return '#0d2941';
+}
 export function createPixelPlate(plan, drawMark) {
   const plateCanvas = createCanvas(W, H),
     ctx = plateCanvas.getContext('2d');
-  return (output, scene, index, progress, local, time, frame) => {
+  const choreography = plan.visualMode === 'pixel-score' ? createPixelMotion(plan) : null;
+  const starts = [];
+  let elapsed = 0;
+  for (const s of plan.scenes) {
+    starts.push(elapsed);
+    elapsed += s.duration || 0;
+  }
+  return (output, scene, index, progress, local, time, frame, sourceTime = starts[index] + local) => {
     const view = scene.presentation;
     // Physical close-ups may crop the casing. Numeric operands in a logic diagram must remain in frame.
     const physical = ['package', 'cutaway'].includes(view?.view) || plan.diagram === 'peristaltic-pump';
@@ -1026,17 +1287,49 @@ export function createPixelPlate(plan, drawMark) {
         showLabels:
           (view.labels === 'parts' || view.labels === 'parts-and-caption') && progress >= view.labelDelay,
         viewport,
-        background: scene.color,
+        background: choreography ? scorePlateBackground(scene) : scene.color,
         backdrop: view.backdrop
       });
     else mappedDrawing.delete(ctx);
+    const motion = choreography?.(index, sourceTime);
     const specialView =
       plan.diagram === 'gpu-parallel-lanes'
         ? gpuViews[view?.view]
         : plan.diagram === 'cpu-instruction'
           ? cpuViews[view?.view]
           : null;
-    if (specialView) specialView(ctx, p, time);
+    if (motion && plan.diagram === 'gpu-parallel-lanes' && specialView) {
+      const pose = view.view;
+      if (pose === 'package' || pose === 'cutaway') gpuCard(ctx, p, sourceTime, motion);
+      else if (pose === 'memory') gpuMemory(ctx, p, motion);
+      else if (pose === 'dispatch') gpuDispatch(ctx, motion, progress, sourceTime);
+      else if (pose === 'one-lane') gpuSingleLane(ctx, p, motion);
+      else if (pose === 'lanes' || pose === 'outputs') gpuLanes(ctx, pose === 'lanes' ? 2 : 3, p, motion);
+      else if (pose === 'payoff') {
+        gpuPixels(ctx, p, motion);
+        const reveal = motion.named(['pixel-reveal', 'result-reveal']).at(-1);
+        const age = reveal ? motion.frame - reveal.frame : -1;
+        // First register the four values. Then apply the same mapping across the complete sprite.
+        if (age >= 0) {
+          plate(ctx, '#20373a', '#314c4c');
+          pixelPicture(ctx, Math.min(1, (age + 1) / 7));
+        }
+      }
+    } else if (motion && plan.diagram === 'cpu-instruction' && specialView) {
+      if (view.view === 'package' || view.view === 'cutaway') cpuPackage(ctx, p, motion);
+      else {
+        const events = motion.cues;
+        const passed = events.filter((cue) => cue.frame <= motion.frame);
+        const latest = passed.at(-1);
+        const progress = latest
+          ? Math.min(
+              1,
+              (passed.length - 1 + motion.travel(latest.event, latest.index, 10, 4)) / events.length
+            )
+          : 0;
+        specialView(ctx, events.length ? progress : p, time);
+      }
+    } else if (specialView) specialView(ctx, p, time);
     else if (plan.diagram === 'peristaltic-pump') pump(ctx, time, stage);
     else if (plan.diagram === 'gradient-descent') gradient(ctx, stage, p);
     else if (plan.diagram === 'gpu-parallel-lanes') {

@@ -37,6 +37,7 @@ export function DraftEditor({
   refresh: () => Promise<void>;
   go: (query: string) => void;
 }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [form, setForm] = useState(() => initialEdits(draft));
   const [baseline, setBaseline] = useState(() => initialEdits(draft));
   const [revision, setRevision] = useState(draft.revision);
@@ -179,6 +180,7 @@ export function DraftEditor({
         <div className="preview-box">
           {playable ? (
             <video
+              ref={videoRef}
               key={mediaUrl}
               controls
               playsInline
@@ -206,6 +208,42 @@ export function DraftEditor({
             {draft.duration ? ' · ' + seconds(draft.duration) : ''}
           </p>
         </div>
+        {playable &&
+          draft.status === 'ready' &&
+          Boolean(draft.soundMarks?.length) && (
+            <details className="inset">
+              <summary>Sound and motion</summary>
+              <ul>
+                {draft.soundMarks?.map(({ at, label }, index) => (
+                  <li key={index}>
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() => {
+                        const video = videoRef.current;
+                        if (video) {
+                          video.currentTime = Math.max(0, at - 0.45);
+                          void video.play().catch(() => {});
+                        }
+                      }}
+                    >
+                      {timecode(at)} · {label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        {draft.preferencesUsed?.length ? (
+          <details className="inset">
+            <summary>Account preferences for this cut</summary>
+            <ul>
+              {draft.preferencesUsed.map((entry) => (
+                <li key={entry.dimension + entry.preference}>{entry.preference}</li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
         {draft.formatMapping?.mappedBeats.length ? (
           <details className="inset">
             <summary>How this draft uses the reference</summary>

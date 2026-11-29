@@ -1,6 +1,7 @@
 'use client';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Plus, ArrowRight } from 'lucide-react';
+import AccountMemory from './account-memory';
 import { CreateSocialAccount, SocialConnections } from './social-connections';
 import {
   type Account,
@@ -59,6 +60,7 @@ export function BriefForm({
     platform: initial?.platform || blank.platform,
     about: initial?.about || blank.about,
     tone: initial?.tone || blank.tone,
+    visualMode: initial?.visualMode || 'reference',
   });
   function field(name: keyof Brief, value: string) {
     setForm((previous) => ({ ...previous, [name]: value }));
@@ -134,6 +136,17 @@ export function BriefForm({
           placeholder="How the opening, captions and pacing should feel"
         />
       </label>
+      <label className="field">
+        Visual style
+        <select
+          value={form.visualMode}
+          onChange={(e) => field('visualMode', e.target.value)}
+        >
+          <option value="reference">Follow the reference</option>
+          <option value="pixel-score">Pixel animation</option>
+          <option value="illustrated">Illustrated cutaways</option>
+        </select>
+      </label>
       {typeof extra === 'function' ? extra(form.platform) : extra}
       <div className="form-actions">
         <button
@@ -191,6 +204,7 @@ export function AccountScreen({
           </p>
         }
       />
+      {account && <AccountMemory key={account.id} accountId={account.id} />}
       {(!account || account.platform === 'instagram') && (
         <SocialConnections
           studio={studio}

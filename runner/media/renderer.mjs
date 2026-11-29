@@ -5,8 +5,8 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { command, ffmpeg, MediaError } from './process.mjs';
-import { createPixelPlate, pixelBackground } from './pixel-explainer.mjs';
-import {createCutawayStage} from './cutaway-stage.mjs';
+import { createPixelPlate, pixelBackground, scorePlateBackground } from './pixel-explainer.mjs';
+import { createCutawayStage } from './cutaway-stage.mjs';
 import {loadArtDirection} from './art-direction.mjs';
 import { designSound, mixOriginalCues, renderMusicBed } from './sound-design.mjs';
 
@@ -206,14 +206,16 @@ function paintPixel(ctx, plan, scene, index, progress, local, time, openingTitle
   ctx.restore();
 }
 function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, stage) {
-  if(stage){
-    const scene=plan.scenes[index];stage(ctx,scene,index,bounded(local/scene.duration,0,1),local,time,titleEdit);
+  if (stage) {
+    const scene = plan.scenes[index];
+    stage(ctx, scene, index, bounded(local / scene.duration, 0, 1), local, time, titleEdit);
     return;
   }
   const scene = plan.scenes[index],
     v = scene.presentation;
   const p = bounded(local / scene.duration, 0, 1),
-    background = validColor(scene.color) ? scene.color : '#1c2930';
+    background = plan.visualMode === 'pixel-score' ? scorePlateBackground(scene)
+      : validColor(scene.color) ? scene.color : '#1c2930';
   const light = ink(background);
   ctx.save();
   ctx.fillStyle = background;
@@ -224,9 +226,11 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, sta
     v.overlay !== 'none' &&
     p >= v.labelDelay;
   const edited = index === 0 && titleEdit !== undefined;
-  const overlay = edited && v.overlay === 'none' ? 'top' : v.overlay;
+  const overlay = (edited && v.overlay === 'none') || (plan.visualMode === 'pixel-score' && v.overlay === 'center')
+    ? 'top' : v.overlay;
   const hasCopy = showCaption || edited;
-  const width = v.framing === 'wide' ? 600 : 704;
+  const trackingDie = plan.visualMode === 'pixel-score' && v.view === 'dispatch';
+  const width = trackingDie ? 704 : v.framing === 'wide' ? 600 : 704;
   const height = (width * 148) / 160;
   const center = hasCopy && overlay === 'top' ? 735 : hasCopy && overlay === 'bottom' ? 492 : 625;
   const zoom = (v.framing === 'detail' ? 1.26 : 1) + (v.camera === 'move-in' ? 0.17 * p : 0);
@@ -242,7 +246,7 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate, sta
   const motionTime =
     plan.scenes.slice(0, index).reduce((t, s) => t + s.duration * (s.presentation.motionRate ?? 1), 0) +
     local * (v.motionRate ?? 1);
-  if (drawPlate) drawPlate(ctx, scene, index, p, local, motionTime, frame);
+  if (drawPlate) drawPlate(ctx, scene, index, p, local, motionTime, frame, time);
   else {
     ctx.save();
     ctx.translate(W / 2, center);
@@ -331,7 +335,8 @@ function paintTranslated(ctx, plan, index, local, time, titleEdit, drawPlate, st
     Math.max(0, previous.duration - 1 / FPS),
     time - local - 1 / FPS,
     titleEdit,
-    drawPlate,stage
+    drawPlate,
+    stage
   );
   const entering = smooth(local / Math.max(0.01, v.transitionSeconds));
   ctx.save();
@@ -367,7 +372,10 @@ function paint(ctx, plan, time, openingTitle, drawPlate, stage) {
     paintTranslated(ctx, plan, index, local, time, openingTitle, drawPlate, stage);
     return;
   }
-  if(stage) { stage(ctx,scene,index,progress,local,time,openingTitle);return; }
+  if (stage) {
+    stage(ctx, scene, index, progress, local, time, openingTitle);
+    return;
+  }
   if (drawPlate) {
     paintPixel(ctx, plan, scene, index, progress, local, time, openingTitle, drawPlate);
     return;
@@ -590,10 +598,13 @@ export async function renderDraft({
       frames = Math.ceil(duration * FPS - 1e-6),
       canvas = createCanvas(W, H),
       ctx = canvas.getContext('2d');
-    const drawPlate = plan.format === 'pixel-explainer' ? createPixelPlate(plan, fillMark) : null;
-    const artwork=visualAssets??await loadArtDirection(plan,workDir);
-    const stage=artwork || (plan.format==='pixel-explainer' && plan.formatMapping)
-      ? createCutawayStage(plan,artwork,drawPlate) : null;
+    const pixelScore = plan.visualMode === 'pixel-score';
+    const drawPlate = pixelScore || plan.format === 'pixel-explainer' ? createPixelPlate(plan, fillMark) : null;
+    const artwork = pixelScore ? null : visualAssets ?? (await loadArtDirection(plan, workDir));
+    const stage =
+      !pixelScore && (artwork || (plan.format === 'pixel-explainer' && plan.formatMapping))
+        ? createCutawayStage(plan, artwork, drawPlate)
+        : null;
     const temporary = path.join(temp, 'draft.mp4');
     const args = [
       '-hide_banner',
@@ -659,7 +670,8 @@ export async function renderDraft({
         plan,
         i / FPS + trimStart,
         typeof overlayTitle === 'string' ? overlayTitle.slice(0, 110) : undefined,
-        drawPlate,stage
+        drawPlate,
+        stage
       );
       const rgba = canvas.data();
       // Waiting for the write callback also keeps the canvas pixel view stable.

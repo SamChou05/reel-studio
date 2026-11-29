@@ -66,6 +66,8 @@ linq webhooks listen --events message.received --forward-to http://127.0.0.1:878
 
 Use a CLI release supporting forwarded Standard Webhooks headers (2.5.1+). Store the signing secret printed for this relay session in the runner environment and restart the runner with it. The relay secret changes when the session is recreated. For the permanent webhook, use its own subscription secret instead. Never paste either into an iMessage.
 
+Each account has its own creative memory. In **Accounts → select an account → Account memory**, review, edit or forget learned preferences. Account-wide directions can take effect at once. Similar feedback or edits across two independent drafts establish a preference. A recut of the same draft counts once. The planner receives only active preferences from the destination account. Open a draft’s account preferences to see the guidance supplied at creation.
+
 Send a public Reel link and a direction such as “Use this opening for @orbitnotes.” You can also send a video file (up to 25 MiB) or describe the creative format if the platform blocks inspection. An unassigned reference opens an account recommendation for review. A rendered draft is returned as an iMessage attachment with a private link to its editable workspace when the original reference came through Linq. An iMessage link opens on the phone when the studio has a reachable HTTPS origin.
 
 The receiver verifies Standard Webhooks signatures over the raw request, checks a five-minute window, accepts only allowed direct senders, and sends the stable provider message ID to the app for replay deduplication. A delivery status, an outbound echo, a group message or an unapproved sender never creates a reference. Limits are 25 MiB per source and 32 MiB per rendered file.

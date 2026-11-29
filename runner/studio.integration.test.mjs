@@ -273,6 +273,11 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
     sourceDuration: 9,
     plan: {
       title: 'Test',
+      editorCues: {
+        fps: 24,
+        duration: 9,
+        cues: [{ frame: 24, label: 'Cooler released', privatePath: '/tmp/fixture' }],
+      },
       caption: 'Review',
       duration: 9,
       scenes: [{ headline: 'Hello' }],
@@ -293,6 +298,7 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
   state = await library();
   const draft = state.drafts[0];
   assert.equal(draft.canEdit, true);
+  assert.deepEqual(draft.soundMarks, [{ at: 1, label: 'Cooler released' }]);
   assert.deepEqual(draft.formatMapping.mappedBeats, [
     { sourceStart: 0, sourceEnd: 2, role: 'hook', adaptation: 'Open with the CPU package.' },
   ]);

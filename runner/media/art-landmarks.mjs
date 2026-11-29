@@ -5,6 +5,7 @@ import { roles } from './art-brief.mjs';
 export const registrationInstructions = [
   'After generating the sheet, visually inspect its actual pixels. If the generation result does not show you the pixels, use view_image on that single newly generated image. Never generate a second image.',
   'Return one compact JSON object keyed by establish, cutaway, mechanism and payoff. Each may contain a focus point {x,y} for its visible subject. Coordinates are normalized to the individual square quadrant, top-left at 0,0 and bottom-right at 1,1. Do not use coordinates of the entire atlas.',
+  'For any subject, each role may also contain callouts:[{label,x,y}] for up to three clearly visible, confidently identifiable parts. Use a concise ordinary part name up to 22 characters. Each role may contain paths:[{from:{x,y},to:{x,y}}] for up to three clearly drawn, directionally established circuit traces, fluid passages or motion paths. Follow a single observed straight section. Omit a path if its direction or physical route cannot be confirmed.',
   'Only if this is a GPU illustration with visible features, also give establish.fans as an array of 1–4 fan centers plus radii {x,y,rx,ry} for the fan rotor; cutaway.die, .cooler, .finStack and .memory as points for clearly resolved parts; mechanism.lanes as distinct rows {y,inX,midX,outX} only for visible nearly-horizontal left-to-right paths; and payoff.screen, .display as points for the monitor image and its enlarged subpixels respectively.',
   'Omit uncertain landmarks. If you cannot inspect the output or determine a position, use {}. Give only observed image coordinates. Do not print an image, image bytes, filepath or explanatory prose in the final message.',
 ].join('\n');
@@ -30,6 +31,27 @@ export function observedLandmarks(message) {
   for (const role of roles) {
     const focus = point(value[role]?.focus);
     if (focus) anchors[role].focus = focus;
+    const observed = value[role];
+    if (Array.isArray(observed?.callouts)) {
+      const callouts = [];
+      for (const item of observed.callouts.slice(0, 6)) {
+        const pos = point(item);
+        const label = typeof item?.label === 'string' ? item.label.trim().replace(/\s+/g, ' ') : '';
+        if (pos && /^[\p{L}\p{N}][\p{L}\p{N} \-–/]{0,21}$/u.test(label)) callouts.push({ label, ...pos });
+        if (callouts.length === 3) break;
+      }
+      if (callouts.length) anchors[role].callouts = callouts;
+    }
+    if (Array.isArray(observed?.paths)) {
+      const paths = [];
+      for (const entry of observed.paths.slice(0, 6)) {
+        const from = point(entry?.from);
+        const to = point(entry?.to);
+        if (from && to && Math.hypot(to.x - from.x, to.y - from.y) >= 0.06) paths.push({ from, to });
+        if (paths.length === 3) break;
+      }
+      if (paths.length) anchors[role].paths = paths;
+    }
   }
   const fans = value.establish?.fans;
   if (Array.isArray(fans)) {

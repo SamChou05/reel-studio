@@ -199,3 +199,25 @@ test('unobserved or malformed landmarks cannot create fabricated animation ancho
   );
   assert.deepEqual(observed.payoff, {});
 });
+
+test('each panel can register visible labels and directed paths without accepting out-of-range points', () => {
+  const data = observedLandmarks(
+    JSON.stringify({
+      mechanism: {
+        callouts: [
+          { label: 'ALU', x: 0.45, y: 0.55 },
+          { label: '', x: 0.4, y: 0.4 },
+          { label: 'out of bounds', x: -1, y: 0.5 },
+          { label: '<unknown>', x: 0.4, y: 0.4 },
+        ],
+        paths: [
+          { from: { x: 0.6, y: 0.4 }, to: { x: 0.75, y: 0.4 } },
+          { from: { x: 0.1, y: 0.2 }, to: { x: 0.11, y: 0.21 } },
+          { from: { x: 1.2, y: 0.2 }, to: { x: 0.5, y: 0.7 } },
+        ],
+      },
+    }),
+  );
+  assert.deepEqual(data.mechanism.callouts, [{ label: 'ALU', x: 0.45, y: 0.55 }]);
+  assert.deepEqual(data.mechanism.paths, [{ from: { x: 0.6, y: 0.4 }, to: { x: 0.75, y: 0.4 } }]);
+});

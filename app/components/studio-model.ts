@@ -4,7 +4,9 @@ export const platforms: Record<Platform, string> = {
   tiktok: 'TikTok',
   youtube: 'YouTube',
 };
+export type VisualMode = 'reference' | 'pixel-score' | 'illustrated';
 export type Brief = {
+  visualMode?: VisualMode;
   name: string;
   handle: string;
   platform: Platform;
@@ -68,6 +70,8 @@ export type Source = {
   message: string;
 };
 export type Draft = {
+  preferencesUsed?: { dimension: string; preference: string }[];
+  soundMarks?: { at: number; label: string }[];
   parentId?: string;
   revisionDirection?: string;
   formatMapping?: {

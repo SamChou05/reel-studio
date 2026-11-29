@@ -486,8 +486,12 @@ test('render reuses measured reference evidence across variants without download
         attachmentId: 'original.mp4',
         note: 'Use the style of the video.',
       },
-      account: {},
-      draft: { id: 'draft-' + direction, direction, revisionDirection: 'Cut on the musical accents.' },
+      account: direction === 'CPUs' ? { visualMode: 'pixel-score', tone: 'steady pace' } : {},
+      draft: {
+        id: 'draft-' + direction,
+        direction,
+        revisionDirection: 'Cut on the musical accents. Speed up near the end.',
+      },
       analysis: {
         mode: 'media',
         sourceAvailable: true,
@@ -509,15 +513,25 @@ test('render reuses measured reference evidence across variants without download
         assert.equal(p.reference.timeline, timeline);
         assert.equal(p.direction, direction);
         assert.match(p.note, /Cut on the musical accents/);
-        return { duration: 8, format: 'pixel-explainer' };
+        return {
+          duration: 8,
+          diagram: 'cpu-instruction',
+          format: 'pixel-explainer',
+          scenes: [{ duration: 3 }, { duration: 3 }, { duration: 2 }],
+        };
       },
       prepareDraftArt: async (p) => {
+        assert.equal(direction, 'GPUs');
         assert.equal(p.draftId, job.draft.id);
         assert.equal(p.reference.formatBlueprint, blueprint);
         return { key: 'art-' + direction };
       },
       renderDraft: async (p) => {
-        assert.deepEqual(p.plan.artDirection, { key: 'art-' + direction });
+        if (direction === 'CPUs') {
+          assert.equal(p.plan.visualMode, 'pixel-score');
+          assert.equal(p.plan.motionArc, 'accelerating');
+          assert.equal(p.plan.artDirection, undefined);
+        } else assert.deepEqual(p.plan.artDirection, { key: 'art-' + direction });
         await writeFile(p.outputPath, 'fixture');
         return { outputPath: p.outputPath, duration: 8 };
       },

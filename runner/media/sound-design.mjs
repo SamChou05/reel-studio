@@ -1,3 +1,4 @@
+import { createCueSheet } from './editor-cues.mjs';
 import { originalInstrumental } from './instrumental-score.mjs';
 
 // Original foley only. The source contributes timings and classified event types.
@@ -58,6 +59,34 @@ export function designSound(plan) {
   }
   const gpu = plan.diagram === 'gpu-parallel-lanes',
     cpu = plan.diagram === 'cpu-instruction';
+  const sheet = createCueSheet(plan);
+  if (sheet.cues.length) {
+    const strength = mode === 'narration' ? 0.66 : 1;
+    const specs = {
+      hook: ['contact', 0.08, 0.18, 310],
+      'cooler-unlatch': ['latch', 0.1, 0.47, 560],
+      'cooler-lift': ['latch', 0.13, 0.44, 245],
+      'packet-launch': ['contact', 0.1, 0.34, 530],
+      'lane-ignite': ['contact', 0.11, 0.36, 670],
+      compute: ['latch', 0.1, 0.34, 345],
+      'output-write': ['ring', 0.13, 0.42, 587.33],
+      'pixel-reveal': ['ring', 0.3, 0.47, 587.33],
+      resolve: ['latch', 0.11, 0.36, 237],
+      fetch: ['contact', 0.09, 0.33, 430],
+      decode: ['contact', 0.09, 0.34, 535],
+      'register-read': ['latch', 0.1, 0.38, 490],
+      writeback: ['ring', 0.13, 0.42, 659.26],
+      'result-reveal': ['ring', 0.3, 0.46, 659.26]
+    };
+    for (const cue of sheet.cues) {
+      const [kind, length, gain, pitch] = specs[cue.event];
+      // The key pose and first audio sample share this exact full-length PTS.
+      const semitone = [0, 5, 7, 12][cue.index % 4];
+      add(cue.at, kind, length, gain * strength, pitch * 2 ** (semitone / 12));
+      Object.assign(cues.at(-1), { event: cue.event, index: cue.index, frame: cue.frame });
+    }
+    return { mode, score, cues };
+  }
   function pulse(at, phase, gain) {
     if (gpu) {
       // Parallel lanes "light" in a compact three-tick spread; a fourth tone resolves on result.
