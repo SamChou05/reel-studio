@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { command, ffmpeg, MediaError } from './process.mjs';
 import { createPixelPlate, pixelBackground } from './pixel-explainer.mjs';
-import {designSound,mixOriginalCues} from './sound-design.mjs';
+import { designSound, mixOriginalCues, renderMusicBed } from './sound-design.mjs';
 
 const W = 720,
   H = 1280,
@@ -233,7 +233,9 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
     focusX: bounded(v.focusX + pan, 0, 1),
     focusY: v.focusY
   };
-  const motionTime=plan.scenes.slice(0,index).reduce((t,s)=>t+s.duration*(s.presentation.motionRate??1),0)+local*(v.motionRate??1);
+  const motionTime =
+    plan.scenes.slice(0, index).reduce((t, s) => t + s.duration * (s.presentation.motionRate ?? 1), 0) +
+    local * (v.motionRate ?? 1);
   if (drawPlate) drawPlate(ctx, scene, index, p, local, motionTime, frame);
   else {
     ctx.save();
@@ -245,7 +247,14 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
     ctx.restore();
   }
   if (hasCopy) {
-    const y = overlay === 'bottom' ? 935 : overlay === 'center' ? 578 : (v.readouts||[]).some(r=>r.corner.startsWith('top'))?145:92;
+    const y =
+      overlay === 'bottom'
+        ? 935
+        : overlay === 'center'
+          ? 578
+          : (v.readouts || []).some((r) => r.corner.startsWith('top'))
+            ? 145
+            : 92;
     const heading = edited ? titleEdit : scene.headline;
     ctx.textBaseline = 'top';
     if (overlay === 'center') {
@@ -255,7 +264,9 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
       ctx.globalAlpha = 1;
     }
     ctx.fillStyle = light;
-    const bottom = typography(ctx, heading, 48, y, {
+    ctx.textAlign = v.align || 'left';
+    const anchor = ctx.textAlign === 'center' ? W / 2 : ctx.textAlign === 'right' ? W - 48 : 48;
+    const bottom = typography(ctx, heading, anchor, y, {
       width: W - 96,
       maxHeight: 127,
       fontSize: 56,
@@ -264,7 +275,7 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
       lineHeight: 1.04
     });
     if (scene.detail && showCaption)
-      typography(ctx, scene.detail, 48, bottom + 9, {
+      typography(ctx, scene.detail, anchor, bottom + 9, {
         width: W - 96,
         maxHeight: 106,
         fontSize: 33,
@@ -272,18 +283,31 @@ function translatedBeat(ctx, plan, index, local, time, titleEdit, drawPlate) {
         lineHeight: 1.1
       });
   }
-  for(const [i,r] of (v.readouts||[]).entries()){
-    if(p<r.appear) continue;
-    const left=r.corner.endsWith('left');
-    const repeated=i>0&&v.readouts[0].corner===r.corner;
-    const top=r.corner.startsWith('top');
-    const label=String(r.label||'').toUpperCase(),value=String(r.value||'');
-    ctx.font='600 24px Barlow';
-    const size=Math.min(292,Math.max(76,Math.ceil(Math.max(ctx.measureText(label).width,ctx.measureText(value).width)+28)));
-    const xx=left?36:W-36-size,yy=top?37+(repeated?85:0):H-120-(repeated?85:0);
-    ctx.fillStyle=light;ctx.globalAlpha=.93;ctx.fillRect(xx,yy,size,69);ctx.globalAlpha=1;
-    ctx.fillStyle=background;ctx.textBaseline='top';ctx.font='600 17px Barlow';ctx.fillText(label,xx+12,yy+7,size-24);
-    ctx.font='600 26px Barlow';ctx.fillText(value,xx+12,yy+30,size-24);
+  ctx.textAlign = 'left';
+  for (const [i, r] of (v.readouts || []).entries()) {
+    if (p < r.appear) continue;
+    const left = r.corner.endsWith('left');
+    const repeated = i > 0 && v.readouts[0].corner === r.corner;
+    const top = r.corner.startsWith('top');
+    const label = String(r.label || '').toUpperCase(),
+      value = String(r.value || '');
+    ctx.font = '600 24px Barlow';
+    const size = Math.min(
+      292,
+      Math.max(76, Math.ceil(Math.max(ctx.measureText(label).width, ctx.measureText(value).width) + 28))
+    );
+    const xx = left ? 36 : W - 36 - size,
+      yy = top ? 37 + (repeated ? 85 : 0) : H - 120 - (repeated ? 85 : 0);
+    ctx.fillStyle = light;
+    ctx.globalAlpha = 0.93;
+    ctx.fillRect(xx, yy, size, 69);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = background;
+    ctx.textBaseline = 'top';
+    ctx.font = '600 17px Barlow';
+    ctx.fillText(label, xx + 12, yy + 7, size - 24);
+    ctx.font = '600 26px Barlow';
+    ctx.fillText(value, xx + 12, yy + 30, size - 24);
   }
   ctx.restore();
 }
@@ -382,8 +406,8 @@ function scoreSample(t, boundaries) {
   const pad = (Math.sin(2 * Math.PI * root * t) + 0.4 * Math.sin(2 * Math.PI * root * 1.5 * t)) * 0.022;
   return (chime + pad) * Math.min(1, phase / 0.06);
 }
-export async function composeAudio(plan, dir, full, trimStart=0, trimEnd=0) {
-  const sound=designSound(plan);
+export async function composeAudio(plan, dir, full, trimStart = 0, trimEnd = 0) {
+  const sound = designSound(plan);
   const sampleRate = 24000,
     boundaries = [];
   let position = 0;
@@ -392,8 +416,7 @@ export async function composeAudio(plan, dir, full, trimStart=0, trimEnd=0) {
     position += s.duration;
   });
   const voices = [];
-  const noVoice =
-    process.env.REEL_NARRATION === 'off' || sound.mode!=='narration';
+  const noVoice = process.env.REEL_NARRATION === 'off' || sound.mode !== 'narration';
   for (let i = 0; i < plan.scenes.length && !noVoice; i++) {
     const scene = plan.scenes[i],
       text = (scene.narration ?? [scene.headline, scene.detail].filter(Boolean).join('. ')).slice(0, 330);
@@ -458,11 +481,12 @@ export async function composeAudio(plan, dir, full, trimStart=0, trimEnd=0) {
   audio.writeUInt16LE(16, 34);
   audio.write('data', 36);
   audio.writeUInt32LE(frames * 2, 40);
-  const foley=mixOriginalCues(sound.cues,sampleRate,trimStart,frames);
+  const foley = mixOriginalCues(sound.cues, sampleRate, trimStart, frames);
+  const musicBed = sound.score ? renderMusicBed(plan, sampleRate, trimStart, frames) : null;
   for (let f = 0; f < frames; f++) {
     const t = f / sampleRate + trimStart,
       voice = voices.find((v) => t >= v.start && t < v.start + v.duration);
-    let sample = (sound.score ? scoreSample(t,boundaries) : 0)+foley[f];
+    let sample = (musicBed ? musicBed[f] : sound.score ? scoreSample(t, boundaries) : 0) + foley[f];
     if (voice) {
       const sampleIndex = Math.min(
         voice.samples - 1,
@@ -477,7 +501,16 @@ export async function composeAudio(plan, dir, full, trimStart=0, trimEnd=0) {
   await writeFile(output, audio);
   return {
     output,
-    kind: sound.mode==='quiet' ? 'quiet' : voices.length ? (sound.score?'narration-and-score':'narration-and-effects') : sound.score ? 'original-score' : 'original-effects'
+    kind:
+      sound.mode === 'quiet'
+        ? 'quiet'
+        : voices.length
+          ? sound.score
+            ? 'narration-and-score'
+            : 'narration-and-effects'
+          : sound.score
+            ? 'original-score'
+            : 'original-effects'
   };
 }
 

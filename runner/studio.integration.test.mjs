@@ -58,7 +58,10 @@ async function fixture(t) {
   });
   t.after(() => mf.dispose());
   const db = await mf.getD1Database('DB');
-  const migration = await readFile(new URL('../drizzle/0000_tiresome_prodigy.sql', import.meta.url), 'utf8');
+  const migration = await readFile(
+    new URL('../drizzle/0000_tiresome_prodigy.sql', import.meta.url),
+    'utf8',
+  );
   for (const statement of migration.split('--> statement-breakpoint'))
     await db.prepare(statement.trim().replace(/;$/, '')).run();
   const origin = (await mf.ready).origin;
@@ -114,7 +117,11 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
   publicWorker = (await library()).worker;
   assert.equal(publicWorker.online, false);
   assert.equal(publicWorker.messagingLine, null);
-  await studio.post('/api/worker/claim', { ...reports, messagingLine: '555012345', renderHost: 'invalid' });
+  await studio.post('/api/worker/claim', {
+    ...reports,
+    messagingLine: '555012345',
+    renderHost: 'invalid',
+  });
   publicWorker = (await library()).worker;
   assert.equal(publicWorker.messagingLine, null);
   assert.equal(publicWorker.renderHost, null);
@@ -253,7 +260,9 @@ test('signed intake reaches isolated D1 and R2 with replay protection and immuta
   assert.equal(render.type, 'render');
   assert.equal(
     await db
-      .prepare("SELECT COUNT(*) AS n FROM studio_records WHERE id LIKE 'offline-post-%' AND state='queued'")
+      .prepare(
+        "SELECT COUNT(*) AS n FROM studio_records WHERE id LIKE 'offline-post-%' AND state='queued'",
+      )
       .first('n'),
     5,
   );
@@ -445,20 +454,29 @@ test('text confirms one recommendation atomically and keeps the demo out of auto
   state = await library();
   assert.equal(state.references.length, count);
   assert.equal(
-    state.references.filter((r) => [sameA.id, sameB.id].includes(r.id) && r.status === 'needs_review').length,
+    state.references.filter((r) => [sameA.id, sameB.id].includes(r.id) && r.status === 'needs_review')
+      .length,
     2,
   );
   assert.equal(state.drafts.filter((d) => [sameA.id, sameB.id].includes(d.refId)).length, 0);
   assert.match((await notices(sameA.id)) + (await notices(sameB.id)), /Several references/);
 
-  const third = await send('reel-5', 'chat-3', 'A coffee machine gives a deadpan office interview.', true);
+  const third = await send(
+    'reel-5',
+    'chat-3',
+    'A coffee machine gives a deadpan office interview.',
+    true,
+  );
   const fallback = await suggest(third.id, {
     accountId: 'acct_example',
     reason: 'The demo is about coffee machines.',
   });
   assert.notEqual(fallback.suggestion.accountId, 'acct_example');
   const addressed = await send('reel-demo', 'chat-4', 'For @coffeecounter', true);
-  assert.equal((await library()).references.find((r) => r.id === addressed.id).accountId, 'acct_example');
+  assert.equal(
+    (await library()).references.find((r) => r.id === addressed.id).accountId,
+    'acct_example',
+  );
 });
 
 test('a shared drill Reel, two requested subjects and a later style direction produce two linked drafts', async (t) => {
@@ -547,6 +565,13 @@ test('a shared drill Reel, two requested subjects and a later style direction pr
         audio: {
           status: 'analyzed',
           description: 'Measured a rhythmic pulse.',
+          musicProfile: {
+            tempoBpm: 105,
+            pulseConfidence: 0.88,
+            toneShare: 0.7,
+            levelCurve: [{ at: 2, levelDb: -21 }],
+            privateData: '/tmp/file',
+          },
           duration: 55,
           measuredThrough: 55,
           events: [{ start: 2, end: 3, label: 'Transient', confidence: 0.8 }],
@@ -597,6 +622,13 @@ test('a shared drill Reel, two requested subjects and a later style direction pr
     },
     suggestion: { accountId, reason: 'This profile explains mechanisms.' },
   });
+  assert.equal((await post('references/' + first.id + '/inspect', {})).status, 200);
+  assert.equal((await post('references/' + first.id + '/inspect', {})).status, 409);
+  const fresh = await claim();
+  assert.equal(fresh.type, 'analyze');
+  assert.equal(fresh.analysis, null);
+  await studio.action(fresh, 'finish', { needsSource: true, error: 'Player temporarily unavailable.' });
+  assert.equal((await library()).references[0].inspection.duration, 55);
   assert.equal((await send({ eventId: 'approval', note: 'use that account' })).id, first.id);
   state = await library();
   assert.equal(state.references.length, 1);
@@ -608,6 +640,11 @@ test('a shared drill Reel, two requested subjects and a later style direction pr
   assert.equal(render.analysis.formatBlueprint.palette, 'Grayscale studio');
   assert.equal(render.analysis.evidence.audio.status, 'analyzed');
   assert.equal(render.analysis.evidence.audio.events[0].label, 'Transient');
+  assert.equal(render.analysis.formatBlueprint.audioEvidence.musicProfile.tempoBpm, 105);
+  assert.deepEqual(render.analysis.formatBlueprint.audioEvidence.musicProfile.levelCurve, [
+    { at: 2, levelDb: -21 },
+  ]);
+  assert.equal(render.analysis.evidence.audio.musicProfile.privateData, undefined);
   const inspection = state.references[0].inspection;
   assert.equal(inspection.scope, 'Sampled video frames');
   assert.equal(inspection.sampleCount, 56);

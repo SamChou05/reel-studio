@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { command, ffmpeg } from './process.mjs';
+import { measureMusicProfile, describeMusicProfile } from './music-profile.mjs';
 
 const support=join(homedir(),'Library/Application Support/Reel Studio');
 const unavailable=()=>({status:'unavailable',description:'Audio could not be verified for this source.'});
@@ -65,8 +66,10 @@ async function measure(file, workDir, raw=false) {
     if(peak<.002)return {status:'silent',duration,measuredThrough:duration,description:'The decoded track contains no appreciable sound.'};
     const events=await classify(wav),segments=await transcribe(wav,join(tmp,'speech'),events);
     const labels=[...new Set(events.filter(e=>e.confidence>=.38).map(e=>e.label))].slice(0,6);
-    const description=labels.length?'Local audio analysis detected '+labels.join(', ').toLowerCase()+'.':'Audio is present. Sound types could not be identified confidently.';
-    return {status:'analyzed',duration,measuredThrough:duration,description,onsets:onsets.slice(0,150),events,segments,transcript:segments.map(s=>s.text).join(' ').slice(0,10000)};
+    const musicProfile=measureMusicProfile(samples);
+    const classification=labels.length?'Local audio analysis detected '+labels.join(', ').toLowerCase()+'.':'Audio is present. Sound types could not be identified confidently.';
+    const description=[classification,describeMusicProfile(musicProfile)].filter(Boolean).join(' ');
+    return {status:'analyzed',duration,measuredThrough:duration,description,...(musicProfile?{musicProfile}:{}),onsets:onsets.slice(0,150),events,segments,transcript:segments.map(s=>s.text).join(' ').slice(0,10000)};
   } finally {await rm(tmp,{recursive:true,force:true});}
 }
 export async function analyzeAudio(file,workDir){

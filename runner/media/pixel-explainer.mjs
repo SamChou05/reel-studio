@@ -140,8 +140,20 @@ function plate(c, bg, grid) {
 }
 function leader(c, label, x, y, anchorX, anchorY, color, fromRight = false) {
   if (mappedDrawing.get(c)?.showLabels === false) return;
-  const length = label.length * 4 - 1,
-    start = fromRight ? x : x + length;
+  const length = label.length * 4 - 1;
+  const viewport = mappedDrawing.get(c)?.viewport;
+  if (viewport) {
+    x = clamp(x, viewport.left + 3, viewport.left + viewport.w - length - 3);
+    y = clamp(y, viewport.top + 3, viewport.top + viewport.h - 8);
+    if (
+      anchorX < viewport.left ||
+      anchorX > viewport.left + viewport.w ||
+      anchorY < viewport.top ||
+      anchorY > viewport.top + viewport.h
+    )
+      return;
+  }
+  const start = fromRight ? x : x + length;
   rect(c, x - 2, y - 2, length + 4, 9, '#1e3039');
   text(c, label, x, y, color);
   const turn = fromRight ? start - 5 : start + 5;
@@ -983,6 +995,15 @@ export function createPixelPlate(plan, drawMark) {
     ctx = plateCanvas.getContext('2d');
   return (output, scene, index, progress, local, time, frame) => {
     const view = scene.presentation;
+    // Physical close-ups may crop the casing. Numeric operands in a logic diagram must remain in frame.
+    const physical = ['package', 'cutaway'].includes(view?.view) || plan.diagram === 'peristaltic-pump';
+    const zoom = frame ? Math.min(frame.zoom, physical ? 1.42 : 1.025) : 1;
+    const viewport = {
+      w: W / zoom,
+      h: H / zoom,
+      left: (W - W / zoom) * (frame?.focusX || 0),
+      top: (H - H / zoom) * (frame?.focusY || 0)
+    };
     const stage = view
       ? ['exterior', 'structure', 'operation', 'result'].indexOf(view.phase)
       : Math.round((index * 3) / Math.max(1, plan.scenes.length - 1));
@@ -991,6 +1012,7 @@ export function createPixelPlate(plan, drawMark) {
       mappedDrawing.set(ctx, {
         showLabels:
           (view.labels === 'parts' || view.labels === 'parts-and-caption') && progress >= view.labelDelay,
+        viewport,
         background: scene.color,
         backdrop: view.backdrop
       });
@@ -1015,12 +1037,17 @@ export function createPixelPlate(plan, drawMark) {
     output.save();
     output.imageSmoothingEnabled = false;
     if (frame) {
-      const scale = frame.width / W,
-        sx = W / frame.zoom,
-        sy = H / frame.zoom;
-      const left = clamp((W - sx) * frame.focusX, 0, W - sx),
-        top = clamp((H - sy) * frame.focusY, 0, H - sy);
-      output.drawImage(plateCanvas, left, top, sx, sy, frame.x, frame.y, frame.width, H * scale);
+      output.drawImage(
+        plateCanvas,
+        viewport.left,
+        viewport.top,
+        viewport.w,
+        viewport.h,
+        frame.x,
+        frame.y,
+        frame.width,
+        (H * frame.width) / W
+      );
     } else output.drawImage(plateCanvas, 40, 292, W * 4, H * 4);
     output.restore();
   };

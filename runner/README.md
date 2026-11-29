@@ -34,6 +34,22 @@ Set the following in a private environment file or your host's secret manager. K
 
 The worker starts without Linq or Instagram credentials for app intake, account suggestions, rendering, editing and download. Its claim request advertises only configured integrations. A web-hosted service shared with customers needs an inference agreement or integration that permits that use. This runner uses the individual owner's signed-in Codex installation.
 
+## Optional audio inspection on an Apple Silicon Mac
+
+The Mac can identify sounds locally with YAMNet and transcribe detected speech with whisper.cpp. Public Reel audio also uses a disposable Chromium container when the platform exposes a playable track. Uploaded clips can use the local models directly.
+
+From the Reel Studio project directory, install `whisper.cpp` and `uv` with Homebrew if needed. Start Docker Desktop for public playback, then run:
+
+```sh
+brew install whisper.cpp uv
+python3 runner/macos/setup-audio.py
+python3 runner/macos/setup-audio.py --check
+```
+
+For uploaded clips only, add `--local-only` to both Python commands. The helper uses native CPython 3.12.11, obtained through `uv` when needed, and pins LiteRT 2.1.5 with its Python dependencies. It verifies both model SHA-256 digests, installs them under `~/Library/Application Support/Reel Studio/models`, and prepares `audio-runtime` beside that directory. The Docker build creates `reel-studio-public-audio:local` from `runner/capture/`. The default Docker executable is `/usr/local/bin/docker`. Manual runner installations can set `REEL_DOCKER_BIN` if their Docker CLI is elsewhere.
+
+The `--check` command verifies model bytes, runs YAMNet and Whisper against synthetic silence, and runs an offline smoke test of the sandbox image. The agent picks up the components on subsequent inspections. [YAMNet audio classifier](https://ai.google.dev/edge/mediapipe/solutions/audio/audio_classifier#yamnet_model_recommended) · [Whisper model distribution](https://huggingface.co/ggerganov/whisper.cpp/blob/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-base-q5_1.bin)
+
 ## Text your agent
 
 Set up a Linq iMessage line and authorize your phone with Linq. On a shared line, text the agent first. On a Mac, set `LINQ_TRANSPORT=poll`, set `LINQ_LINE` to the agent's Linq number in international format (including +), `LINQ_ALLOWED_SENDERS` to the operator's number or iMessage email, and `LINQ_START_AT` to the current ISO 8601 timestamp. Start the runner. Every 15 seconds it uses authenticated outbound requests for matching direct chats and their messages. It records enrollment and a checkpoint on disk. After sleep or a restart it reads retained messages since the last checkpoint, with a two-minute overlap for delayed indexing. Provider message IDs prevent duplicate intake. The runner must be awake to generate and reply. Linq's retention policy limits how far back it can recover messages. Messaging appears online once an authenticated scan succeeds.

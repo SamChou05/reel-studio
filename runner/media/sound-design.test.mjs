@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { designSound } from './sound-design.mjs';
+import { designSound, renderMusicBed } from './sound-design.mjs';
 import { composeAudio } from './renderer.mjs';
 
 function plan(diagram, status = 'analyzed') {
@@ -11,7 +11,7 @@ function plan(diagram, status = 'analyzed') {
     status,
     description: 'Measured fixture audio.',
     events: [{ start: 0.5, end: 1.4, label: 'Power drill', confidence: 0.9 }],
-    onsets: [0.5, 3.4],
+    onsets: [0.5, 3.4]
   };
   return {
     diagram,
@@ -23,7 +23,7 @@ function plan(diagram, status = 'analyzed') {
         duration: 2,
         sourceStart: 0,
         sourceEnd: 2,
-        presentation: { phase: 'exterior', reveal: 'cut', labels: 'none' },
+        presentation: { phase: 'exterior', reveal: 'cut', labels: 'none' }
       },
       {
         duration: 2,
@@ -34,10 +34,10 @@ function plan(diagram, status = 'analyzed') {
           reveal: 'wipe',
           transitionSeconds: 0.2,
           labels: 'parts',
-          labelDelay: 0.5,
-        },
-      },
-    ],
+          labelDelay: 0.5
+        }
+      }
+    ]
   };
 }
 function rms(buffer, start, end) {
@@ -60,7 +60,7 @@ test('CPU and GPU render distinct original effects at mapped scene changes and m
     assert.equal(rms(wav, 1.75, 1.9), 0);
     assert.ok(rms(wav, 2.037, 2.1) > 0.013, 'mapped transition should be audible in the WAV');
     assert.ok(rms(wav, 3.405, 3.455) > 0.008, 'mapped source onset should be audible in the WAV');
-    assert.ok(rms(wav, 2.5, 2.535) > 0.007, 'part label reveal receives its own quieter tick');
+    assert.ok(rms(wav, 3.0, 3.035) > 0.007, 'part label reveal receives its own quieter tick');
     if (prior) assert.notDeepEqual(wav, prior);
     prior = wav;
   }
@@ -76,4 +76,34 @@ test('measured speech, silence, unavailable audio and explicit voice direction s
   const manual = designSound({ ...plan('cpu-instruction', 'no_track'), voiceover: 'on' });
   assert.equal(manual.mode, 'narration');
   assert.equal(manual.score, false);
+});
+
+test('music-only references keep an original instrumental score whose pulse and strength follow reliable measurements', () => {
+  const p = plan('gpu-parallel-lanes');
+  const a = p.formatMapping.audioEvidence;
+  a.duration = 4;
+  a.events = [{ start: 0, end: 4, label: 'Music', confidence: 0.96 }];
+  a.onsets = [0, 1, 2, 3];
+  a.musicProfile = {
+    tempoBpm: 120,
+    pulseConfidence: 0.85,
+    brightnessHz: 1300,
+    toneShare: 0.7,
+    levelCurve: [
+      { at: 0, levelDb: -16 },
+      { at: 2, levelDb: -16 }
+    ]
+  };
+  assert.equal(designSound(p).mode, 'score');
+  assert.equal(designSound({ ...p, voiceover: 'on' }).mode, 'narration');
+  const first = renderMusicBed(p, 8000, 0, 32000);
+  a.musicProfile.tempoBpm = 90;
+  assert.notDeepEqual(first, renderMusicBed(p, 8000, 0, 32000));
+  a.musicProfile.pulseConfidence = 0.2;
+  const weak = renderMusicBed(p, 8000, 0, 32000);
+  a.musicProfile.tempoBpm = 120;
+  assert.deepEqual(weak, renderMusicBed(p, 8000, 0, 32000));
+  a.musicProfile.levelCurve[0].levelDb = -35;
+  const soft = renderMusicBed(p, 8000, 0, 32000);
+  assert.ok(Math.abs(soft[120]) < Math.abs(weak[120]) * 0.3);
 });

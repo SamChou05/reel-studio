@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { command, MediaError } from './process.mjs';
+import { selectSound } from './sound-design.mjs';
 
 const str = { type: 'string' };
 const number = { type: 'number' };
@@ -87,6 +88,7 @@ const mappedPresentation = record({
     })
   },
   overlay: enumeration('top', 'center', 'bottom', 'none'),
+  align: enumeration('left', 'center', 'right'),
   labels: enumeration('none', 'parts', 'caption', 'parts-and-caption'),
   labelDelay: number,
   reveal: enumeration('cut', 'dissolve', 'wipe', 'push-in'),
@@ -131,7 +133,7 @@ function compactAudio(value) {
   if (Number.isFinite(value.measuredThrough)) data.measuredThrough = twoDecimals(value.measuredThrough);
   if (Array.isArray(value.events))
     data.events = value.events
-      .filter((e) => e && Number.isFinite(e.confidence) && e.confidence >= 0.5)
+      .filter((e) => e && Number.isFinite(e.confidence) && e.confidence >= 0.38)
       .slice(0, 35)
       .map((e) => ({
         start: twoDecimals(Number(e.start) || 0),
@@ -139,6 +141,30 @@ function compactAudio(value) {
         label: text(e.label, 80),
         confidence: twoDecimals(e.confidence)
       }));
+  if (value.musicProfile && typeof value.musicProfile === 'object') {
+    const m = value.musicProfile;
+    data.musicProfile = {
+      rhythmRegularity: ['regular', 'variable', 'indeterminate'].includes(m.rhythmRegularity)
+        ? m.rhythmRegularity
+        : 'indeterminate',
+      ...(Number.isFinite(m.pulseConfidence)
+        ? { pulseConfidence: valueOrClamp(m.pulseConfidence, 0, 1, 0) }
+        : {}),
+      ...(Number.isFinite(m.tempoBpm) &&
+      m.pulseConfidence >= 0.72 &&
+      m.tempoBpm >= 35 &&
+      m.tempoBpm <= 260
+        ? { tempoBpm: m.tempoBpm }
+        : {}),
+      ...(Number.isFinite(m.dynamicRangeDb) ? { dynamicRangeDb: m.dynamicRangeDb } : {}),
+      ...(Number.isFinite(m.brightnessHz) ? { brightnessHz: m.brightnessHz } : {}),
+      ...(Number.isFinite(m.toneShare) ? { toneShare: valueOrClamp(m.toneShare, 0, 1, 0) } : {}),
+      levelCurve: (m.levelCurve || [])
+        .filter((v) => Number.isFinite(v.at) && Number.isFinite(v.levelDb))
+        .slice(0, 32)
+        .map((v) => ({ at: v.at, levelDb: v.levelDb }))
+    };
+  }
   if (value.transcript) data.transcript = text(value.transcript, 2200);
   if (Array.isArray(value.segments))
     data.segments = value.segments.slice(0, 28).map((s) => ({
@@ -243,6 +269,7 @@ function cleanPresentation(data, duration) {
         appear: valueOrClamp(r.appear, 0, 0.95, 0)
       })),
     overlay: data.overlay,
+    align: data.align,
     labels: data.labels,
     labelDelay: valueOrClamp(data.labelDelay, 0, 0.95, 0),
     reveal: data.reveal,
@@ -532,7 +559,7 @@ export async function planDraft({ reference, account, note = '', direction = '',
     ...(blueprint
       ? [
           'Translate the entire format blueprint. Use exactly one fresh scene per provided source beat in order and validate its 1-based referenceBeat index. Derive its opening function, framing, overlay positions or deliberate absence, transition, movement and pacing from THIS beat. Retain the outputSchedule durations; group teaching material within each corresponding beat. The four mechanism steps, when given, are technical content in order, NOT four mandatory shots: split steps across source beats, or combine according to the source. Apply the source storyPrinciple in a way that is true for the new subject where it fits. Never switch back to the reference subject. Make the adaptation field a concrete statement of how the observed beat becomes a different shot about the assigned subject. Use new wording and art. Never copy creator marks or source dialogue.',
-          'Use presentation controls for the actual visible storyboard. phase chooses the simulated subject view: exterior = body/hook, structure = cutaway/internal structure, operation = working mechanism, result = output/payoff. For specialized GPU shots explicitly choose a rendered view: package = assembled card/cooler, cutaway = reveal GPU die, memory = four values crossing from memory to inputs, dispatch = active groups in a compute grid, one-lane = input 2 doubles and adds one, lanes = four parallel calculations, outputs = 3/5/7/9 reaching separate slots, payoff = toy 2x2 pixel filter with those levels. For CPU use: package = exterior, cutaway = die, fetch = packet from I-cache to decoder, decode = ADD and the destination and source register fields, registers = fetch two operand values, alu = add two and three, writeback = result sent to R3, payoff = a later read can use R3. Select the specific view that matches the actual written content; only these documented images can appear. Use view phase for other subjects. When a source includes a real-world payoff, translate that function using the corresponding new payoff. A phase may span multiple consecutive shots; use progressStart/progressEnd (0–1 of that simulation phase) to continue or hold the motion. Set framing wide, medium or detail and normalized focusX/focusY (0–1) for the part to keep in view. Mirror the observed camera with a locked view, move-in or pan, and choose a plain or grid backdrop. motionRate controls continuous part movement (1 real-time, lower for slow motion). For recurring gauges, badges, or counters observed in the source, invent a subject-specific truthful readout at the corresponding screen corner, maintaining continuity across beats and updating its value when useful. Label e.g. TRACE / READ or LANES / 4 for the depicted example; never fabricate a clock speed or performance statistic. Use no readouts when absent in the reference. Each readout has a label, value, corner and appear (0–1 time). Set overlay top, center, bottom or none; labels none, parts, caption, or parts-and-caption; labelDelay (0–1 of local beat before labels appear). Choose cut, dissolve, wipe or push-in as the entry, with transitionSeconds. Use a brand-adapted six-digit background color informed by the actual reference palette. Avoid boilerplate large caption cards where the reference only has modest part labels. Put copy in headline/detail; only appropriate overlays will appear. Use a few speakable words if there is room in this beat; an empty string is valid for a silent beat. For audioMode choose quiet only for evidenced silence, score for music-led visuals, or original narration for an explained adaptation. If audio was unavailable do not claim to have heard the reference.'
+          'Use presentation controls for the actual visible storyboard. phase chooses the simulated subject view: exterior = body/hook, structure = cutaway/internal structure, operation = working mechanism, result = output/payoff. For specialized GPU shots explicitly choose a rendered view: package = assembled card/cooler, cutaway = reveal GPU die, memory = four values crossing from memory to inputs, dispatch = active groups in a compute grid, one-lane = input 2 doubles and adds one, lanes = four parallel calculations, outputs = 3/5/7/9 reaching separate slots, payoff = toy 2x2 pixel filter with those levels. For CPU use: package = exterior, cutaway = die, fetch = packet from I-cache to decoder, decode = ADD and the destination and source register fields, registers = fetch two operand values, alu = add two and three, writeback = result sent to R3, payoff = a later read can use R3. Select the specific view that matches the actual written content; only these documented images can appear. Use view phase for other subjects. When a source includes a real-world payoff, translate that function using the corresponding new payoff. A phase may span multiple consecutive shots; use progressStart/progressEnd (0–1 of that simulation phase) to continue or hold the motion. Set framing wide, medium or detail and normalized focusX/focusY (0–1) for the part to keep in view. Mirror the observed camera with a locked view, move-in or pan, and choose a plain or grid backdrop. motionRate controls continuous part movement (1 real-time, lower for slow motion). For recurring gauges, badges, or counters observed in the source, invent a subject-specific truthful readout at the corresponding screen corner, maintaining continuity across beats and updating its value when useful. Label e.g. TRACE / READ or LANES / 4 for the depicted example; never fabricate a clock speed or performance statistic. Use no readouts when absent in the reference. Each readout has a label, value, corner and appear (0–1 time). Set overlay to its vertical location, top, center (overlapping the middle of the art), bottom or none. align is horizontal, left, center or right. Upper-center source text should be overlay top + align center. Set labels none, parts, caption, or parts-and-caption; labelDelay (0–1 of local beat before labels appear). Choose cut, dissolve, wipe or push-in as the entry, with transitionSeconds. Use a brand-adapted six-digit background color informed by the actual reference palette. Avoid boilerplate large caption cards where the reference only has modest part labels. Put copy in headline/detail; only appropriate overlays will appear. Use a few speakable words if there is room in this beat; an empty string is valid for a silent beat. For audioMode choose quiet only for evidenced silence, score for music-led visuals, or original narration for an explained adaptation. If audio was unavailable do not claim to have heard the reference.'
         ]
       : []),
     'Return the requested JSON. Data follows.',
@@ -600,7 +627,7 @@ export async function planDraft({ reference, account, note = '', direction = '',
       }))
     };
   });
-  return {
+  const planned = {
     version: blueprint ? 2 : 1,
     ...(blueprint
       ? {
@@ -647,4 +674,6 @@ export async function planDraft({ reference, account, note = '', direction = '',
     duration: Number(scenes.reduce((total, s) => total + s.duration, 0).toFixed(2)),
     scenes
   };
+  if (blueprint) planned.audioMode = selectSound(planned).mode;
+  return planned;
 }

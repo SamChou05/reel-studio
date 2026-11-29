@@ -322,6 +322,32 @@ function ReferenceInspection({ value }: { value: Inspection }) {
       <p className="meta">{measured}</p>
       {value.summary && <p className="prose">{value.summary}</p>}
       {value.storyPrinciple && <p className="prose">{value.storyPrinciple}</p>}
+      {value.mode === 'media' &&
+        (value.opening || value.pacing || value.palette || value.framing) && (
+          <details>
+            <summary>Visual style and storytelling</summary>
+            {value.opening && (
+              <p>
+                <strong>Opening</strong> · {value.opening}
+              </p>
+            )}
+            {value.pacing && (
+              <p>
+                <strong>Pacing</strong> · {value.pacing}
+              </p>
+            )}
+            {value.framing && (
+              <p>
+                <strong>Framing</strong> · {value.framing}
+              </p>
+            )}
+            {value.palette && (
+              <p>
+                <strong>Palette</strong> · {value.palette}
+              </p>
+            )}
+          </details>
+        )}
       {value.mode === 'media' && (
         <p className="subtle">
           {value.audioStatus} {value.audioDescription}
@@ -502,6 +528,29 @@ export function ReferenceDetail({
       {item.status === 'received' && !studio.worker.online && (
         <p className="subtle">Waiting for the agent to connect.</p>
       )}
+      {['needs_review', 'needs_source'].includes(item.status) &&
+        (item.url || item.attachmentId) && (
+          <div>
+            <button
+              className="quiet"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await api(
+                    '/api/references/' +
+                      encodeURIComponent(item.id) +
+                      '/inspect',
+                    'POST',
+                    {},
+                  );
+                  await refresh();
+                })
+              }
+            >
+              Inspect again
+            </button>
+          </div>
+        )}
       {item.status === 'needs_source' && (
         <form className="inset" onSubmit={upload}>
           <h3>Add source material</h3>

@@ -28,6 +28,8 @@ export type Inspection = {
   sampleCount: number | null;
   summary: string;
   opening: string;
+  palette?: string;
+  framing?: string;
   storyPrinciple?: string;
   pacing: string;
   audioStatus: string;
