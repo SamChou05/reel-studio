@@ -293,11 +293,12 @@ export async function performJob({
   }
   if (job.type === 'publish') {
     if (!job.draft?.mediaId) throw new Error('No rendered file to publish.');
-    return publisher({
-      job,
-      video: await studio.media(job.draft.mediaId),
-      verifyLease,
-    });
+    let video = await studio.media(job.draft.mediaId);
+    if (job.account?.platform?.toLowerCase() === 'instagram') {
+      const { prepareInstagramVideo } = await import('./media/instagram-export.mjs');
+      video = await prepareInstagramVideo(video, workDir);
+    }
+    return publisher({ job, video, verifyLease });
   }
   throw new Error('Unknown workspace job type.');
 }

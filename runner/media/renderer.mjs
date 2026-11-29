@@ -1,3 +1,4 @@
+import { encodeInstagramAudio, finalizeInstagramMp4 } from './instagram-export.mjs';
 import { prepareGpuSequence } from './editor-cues.mjs';
 import { createPictureTiming, emphasizePicture } from './pixel-motion.mjs';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
@@ -645,12 +646,8 @@ export async function renderDraft({
       String(FPS),
       '-i',
       'pipe:0',
-      '-i',
-      audio.output,
       '-map',
       '0:v:0',
-      '-map',
-      '1:a:0',
       '-c:v',
       'libx264',
       '-profile:v',
@@ -665,18 +662,8 @@ export async function renderDraft({
       '2',
       '-crf',
       '20',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '160k',
-      '-ar',
-      '48000',
-      '-ac',
-      String(audio.channels || 1),
       '-t',
       duration.toFixed(3),
-      '-movflags',
-      '+faststart',
       '-y',
       temporary
     ];
@@ -706,7 +693,11 @@ export async function renderDraft({
     const [status] = await closed;
     if (status !== 0)
       throw new MediaError('render_failed', 'The MP4 encoder could not complete the draft.');
-    await rename(temporary, output);
+    const ready = path.join(temp, 'ready.mp4');
+    const encodedAudio = path.join(temp, 'sound.m4a');
+    await encodeInstagramAudio(audio.output, encodedAudio, duration);
+    await finalizeInstagramMp4(temporary, encodedAudio, ready);
+    await rename(ready, output);
     return {
       outputPath: output,
       duration: Number(duration.toFixed(3)),

@@ -55,6 +55,8 @@ export function createInstagramOnboarding({ env, stateDir, studio, request = fet
     throw new Error('Check META_APP_ID, META_APP_SECRET, META_LOGIN_CONFIG_ID and REEL_RUNNER_PUBLIC_URL.');
   const origin = studioOrigin(env.REEL_RUNNER_PUBLIC_URL);
   const returnTo = studioOrigin(studio);
+  if (!/^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])$/i.test(new URL(returnTo).hostname))
+    throw new Error('Supply an exact workspace hostname for Instagram sign-in.');
   const connectUrl = origin + route;
   const viaStudio = env.META_CALLBACK_VIA_STUDIO === '1';
   if (viaStudio && (new URL(origin).hostname !== '127.0.0.1' || !returnTo.startsWith('https:'))) {
@@ -141,9 +143,21 @@ export function createInstagramOnboarding({ env, stateDir, studio, request = fet
     return choices;
   }
 
+  function contentPolicy(formAction = "'self'") {
+    return `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`;
+  }
+
   function screen(res, status, title, message, form = '') {
     const style =
       'body{margin:4rem auto;padding:0 1.5rem;max-width:32rem;font:16px/1.5 system-ui;color:#181818;background:#fff}h1{font-size:1.5rem}a{color:inherit}label{display:block;padding:.6rem 0}button{background:#171717;color:white;border:0;border-radius:6px;padding:.7rem 1.2rem;font:inherit;cursor:pointer}';
+    if (form) {
+      // Send the real POST origin for CSRF validation without disclosing the callback query.
+      res.setHeader('Referrer-Policy', 'strict-origin');
+      // The browser checks form-action again when the POST redirects to the workspace.
+      if (origin !== returnTo) {
+        res.setHeader('Content-Security-Policy', contentPolicy("'self' " + returnTo));
+      }
+    }
     res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(
       '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
@@ -166,10 +180,7 @@ export function createInstagramOnboarding({ env, stateDir, studio, request = fet
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    );
+    res.setHeader('Content-Security-Policy', contentPolicy());
     const u = new URL(req.url, origin);
     const now = Date.now();
     for (const [id, entry] of sessions) if (entry.expires <= now) sessions.delete(id);

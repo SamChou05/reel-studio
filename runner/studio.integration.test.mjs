@@ -4,6 +4,10 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createHmac, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { createStudio } from './http.mjs';
@@ -82,6 +86,81 @@ async function fixture(t) {
   }
   return { db, site, post, studio, library, token, video };
 }
+
+test('Instagram publishing enforces three seconds while shorter cuts remain editable and downloadable', async (t) => {
+  const { db, site, post, studio, library } = await fixture(t);
+  await post('example', {});
+  await studio.post('/api/worker/claim', {
+    publishingAccounts: [{ platform: 'instagram', handle: 'coffeecounter', externalId: '12345' }],
+  });
+  const template = JSON.parse(
+    await db.prepare("SELECT value FROM studio_records WHERE id='draft_example'").first('value'),
+  );
+  const cases = [
+    { id: 'under', duration: 2.999, sourceDuration: 10 },
+    { id: 'retry', duration: 2, status: 'publish_failed' },
+    { id: 'boundary', duration: 3, sourceDuration: 3, trimStart: 1 },
+    { id: 'legacy', duration: null, sourceDuration: '6', trimStart: 2, trimEnd: 1 },
+    { id: 'trimmed', duration: null, sourceDuration: 6, trimStart: 2, trimEnd: 2 },
+    { id: 'plan', duration: null, sourceDuration: null, plan: { duration: 4 }, trimStart: 1 },
+    { id: 'unknown', duration: null, sourceDuration: null, plan: {} },
+  ];
+  for (const fields of cases) {
+    const draft = { ...template, ...fields };
+    await db
+      .prepare("INSERT INTO studio_records(id,kind,state,version,updated,value) VALUES(?,'draft',?,1,?,?)")
+      .bind(draft.id, draft.status, Date.now(), JSON.stringify(draft))
+      .run();
+  }
+  const snapshot = await library();
+  const editor = await build({
+    entryPoints: [fileURLToPath(new URL('../app/components/draft-editor.tsx', import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'node',
+    packages: 'external',
+    jsx: 'automatic',
+  });
+  const component = { exports: {} };
+  runInNewContext(editor.outputFiles[0].text, { module: component, require: createRequire(import.meta.url) });
+  const account = snapshot.accounts.find((a) => a.id === template.accountId);
+  assert.equal(account.canPublish, true);
+  for (const { id } of cases) {
+    const draft = snapshot.drafts.find((d) => d.id === id);
+    const issue = ['under', 'retry', 'trimmed', 'unknown'].includes(id);
+    const html = renderToStaticMarkup(
+      createElement(component.exports.DraftEditor, { draft, account, worker: snapshot.worker, busy: false }),
+    );
+    assert.equal(/<button[^>]*disabled[^>]*>Review post/.test(html), issue, id);
+    assert.match(html, /download="/);
+    assert.match(html, /Save edits/);
+    const published = await post('drafts/' + id + '/publish', { revision: 1, duration: 60 });
+    assert.equal(published.status, issue ? 409 : 200, id);
+    if (issue) {
+      assert.match(
+        draft.instagramPublishIssue,
+        id === 'unknown' ? /duration is unavailable/ : /at least 3 seconds/,
+      );
+      assert.ok(html.includes(draft.instagramPublishIssue));
+      assert.equal((await published.json()).error, draft.instagramPublishIssue);
+    }
+    const jobs = await db
+      .prepare("SELECT count(*) AS n FROM studio_records WHERE kind='job' AND json_extract(value,'$.type')='publish' AND json_extract(value,'$.draftId')=?")
+      .bind(id)
+      .first('n');
+    assert.equal(jobs, issue ? 0 : 1, id);
+  }
+  const patched = await post(
+    'drafts/under',
+    { revision: 1, caption: 'Edited short cut', trimStart: 4, trimEnd: 4 },
+    'PATCH',
+  );
+  assert.equal(patched.status, 200);
+  const downloaded = await site('media/' + template.mediaId);
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get('content-type'), 'video/mp4');
+});
 
 test('signed intake reaches isolated D1 and R2 with replay protection and immutable publishing approvals', async (t) => {
   const { db, site, post, studio, library, token, video } = await fixture(t);

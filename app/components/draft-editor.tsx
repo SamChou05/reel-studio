@@ -77,6 +77,8 @@ export function DraftEditor({
     playable &&
     (draft.status === 'ready' ||
       (draft.status === 'publish_failed' && draft.canRetryPublish === true));
+  const publishIssue =
+    approvedRender && account?.platform === 'instagram' ? draft.instagramPublishIssue : '';
   const mediaUrl = draft.mediaId
     ? '/api/media/' + encodeURIComponent(draft.mediaId)
     : '';
@@ -137,7 +139,7 @@ export function DraftEditor({
     });
   const publish = () =>
     void run(async () => {
-      if (!confirm) return;
+      if (!confirm || publishIssue) return;
       await api(
         '/api/drafts/' + encodeURIComponent(draft.id) + '/publish',
         'POST',
@@ -431,12 +433,15 @@ export function DraftEditor({
             Waiting for the platform to confirm publication.
           </p>
         )}
+        {publishIssue && (
+          <p className="subtle" role="status">{publishIssue}</p>
+        )}
         {approvedRender && account?.canPublish && !confirm && (
           <div>
             <button
               type="button"
               className="btn primary"
-              disabled={busy || dirty || !current}
+              disabled={busy || dirty || !current || Boolean(publishIssue)}
               onClick={() =>
                 setConfirm({ revision: draft.revision, targetHandle, targetId })
               }
@@ -458,6 +463,7 @@ export function DraftEditor({
                   busy ||
                   dirty ||
                   !approvedRender ||
+                  Boolean(publishIssue) ||
                   !account?.canPublish ||
                   confirm.revision !== draft.revision ||
                   confirm.targetHandle !== targetHandle ||

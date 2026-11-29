@@ -108,6 +108,7 @@ export type Draft = {
   revision: number;
   canEdit?: boolean;
   canRetryPublish?: boolean;
+  instagramPublishIssue: string;
 };
 export type Studio = {
   accounts: Account[];

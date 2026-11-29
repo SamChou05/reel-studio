@@ -140,7 +140,7 @@ const job = {
   account: { platform: 'instagram', handle: '@orbitnotes' },
   draft: { id: 'draft1', revision: 1, caption: 'Test clip' },
 };
-async function publisherFixture(t, { loseAck = false, wrongName = false } = {}) {
+async function publisherFixture(t, { loseAck = false, wrongName = false, refuseFirstPublish = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'reel-ig-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   let dispatched = 0,
@@ -172,6 +172,8 @@ async function publisherFixture(t, { loseAck = false, wrongName = false } = {}) 
       if (url.endsWith('media_publish')) {
         dispatched++;
         if (loseAck) throw new Error('Dropped');
+        if (refuseFirstPublish && dispatched === 1)
+          return Response.json({ error: { type: 'OAuthException', code: 200 } }, { status: 403 });
         return Response.json({ id: '8888' });
       }
       if (url.includes('permalink'))
@@ -203,6 +205,14 @@ test('unknown Meta dispatch cannot silently publish twice', async (t) => {
   await assert.rejects(f.run(), (e) => e.uncertain === true);
   await assert.rejects(f.run(), (e) => e.uncertain === true);
   assert.equal(f.stats().dispatched, 1);
+});
+test('Meta permission refusal stays actionable and permits a subsequent approved publish', async (t) => {
+  const f = await publisherFixture(t, { refuseFirstPublish: true });
+  await assert.rejects(f.run(), (error) => !error.uncertain && /denied publishing permission/.test(error.message));
+  assert.equal(f.stats().dispatched, 1);
+  assert.equal((await f.run()).postId, '8888');
+  assert.equal((await f.run()).postId, '8888');
+  assert.equal(f.stats().dispatched, 2);
 });
 test('wrong Meta username halts before upload', async (t) => {
   const f = await publisherFixture(t, { wrongName: true });
@@ -282,7 +292,13 @@ test('owner ticket, callback cookie, permissions and explicit selection guard pr
     return b + '.' + createHmac('sha256', key).update(b).digest('base64url');
   }
   const redirect = { redirect: 'manual' };
-  assert.equal((await fetch(endpoint, redirect)).status, 403);
+  const formAction = (response) => response.headers.get('content-security-policy')
+    .split(';').map((directive) => directive.trim()).find((directive) => directive.startsWith('form-action '));
+  const unauthenticated = await fetch(endpoint, redirect);
+  assert.equal(unauthenticated.status, 403);
+  assert.equal(unauthenticated.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(formAction(unauthenticated), "form-action 'self'");
+  assert.throws(() => createInstagramOnboarding({ env, stateDir, studio: 'https://*.example' }), /exact workspace hostname/);
   const now = Math.floor(Date.now() / 1000);
   assert.equal((await fetch(endpoint + '?ticket=' + ticket(now - 1), redirect)).status, 403);
   const start = endpoint + '?ticket=' + ticket(now + 300);
@@ -311,6 +327,8 @@ test('owner ticket, callback cookie, permissions and explicit selection guard pr
   assert.equal(calls.length, 0);
   const accepted = await fetch(callback, { ...redirect, headers: { cookie } });
   assert.equal(accepted.status, 200);
+  assert.equal(accepted.headers.get('referrer-policy'), 'strict-origin');
+  assert.equal(formAction(accepted), "form-action 'self' https://studio.example");
   const html = await accepted.text();
   assert.match(html, /Orbit &lt;owner&gt;/);
   assert.doesNotMatch(html, /page-access|long-user-access|short-access/);

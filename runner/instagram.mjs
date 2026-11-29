@@ -61,6 +61,7 @@ class InstagramError extends Error {
     this.uncertain = uncertain;
   }
 }
+class InstagramAuthorizationError extends InstagramError {}
 
 // The private MP4 goes directly to Meta. The Instagram account is checked before any upload.
 export function instagramPublisher({
@@ -94,10 +95,18 @@ export function instagramPublisher({
         signal: AbortSignal.timeout(40000),
       });
       const data = await res.json();
-      if ([102, 190].includes(data.error?.code))
-        throw new InstagramError(
-          'Instagram access expired or was revoked. Reconnect this profile in Accounts.',
-        );
+      // Only explicit client-side authentication and permission refusals establish
+      // that Meta did not accept a publish. Lost responses still need reconciliation.
+      if ([400, 401, 403].includes(res.status) && data.error && !data.error.is_transient) {
+        if ([102, 190].includes(data.error.code))
+          throw new InstagramAuthorizationError(
+            'Instagram access expired or was revoked. Reconnect this profile in Accounts.',
+          );
+        if ([10, 200].includes(data.error.code))
+          throw new InstagramAuthorizationError(
+            'Instagram denied publishing permission. Reconnect this profile in Accounts and grant content publishing access.',
+          );
+      }
       if (!res.ok || data.error)
         throw new InstagramError(
           'Instagram rejected the request' +
@@ -178,7 +187,11 @@ export function instagramPublisher({
       published = await call(accountId + '/media_publish', { creation_id: container.id });
       if (!/^\d+$/.test(String(published.id))) throw new Error();
       await journal.write(journalKey, { phase: 'published', postId: String(published.id) });
-    } catch {
+    } catch (error) {
+      if (error instanceof InstagramAuthorizationError) {
+        await journal.write(journalKey, { phase: 'rejected', container: container.id });
+        throw error;
+      }
       throw new InstagramError(
         'Instagram publishing was submitted, but confirmation was lost. Check this account before trying again.',
         true,
