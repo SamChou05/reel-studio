@@ -12,6 +12,7 @@ import { createPixelPlate, pixelBackground, scorePlateBackground } from './pixel
 import { createCutawayStage } from './cutaway-stage.mjs';
 import { createGpuCutaway } from './gpu-cutaway.mjs';
 import { createGpuCooling } from './gpu-cooling.mjs';
+import { createModelTraining } from './model-training-picture.mjs';
 import {loadArtDirection} from './art-direction.mjs';
 import { designSound, mixOriginalCues, renderMusicBed } from './sound-design.mjs';
 
@@ -376,7 +377,7 @@ function paint(ctx, plan, time, openingTitle, drawPlate, stage, pictureTiming) {
     progress = bounded(local / scene.duration, 0, 1),
     background = validColor(scene.color) ? scene.color : '#17222a',
     foreground = ink(background);
-  if (plan.visualTreatment === 'gpu-cooling' && stage) {
+  if ((plan.visualTreatment === 'gpu-cooling' || plan.visualTreatment === 'model-training') && stage) {
     stage(ctx, scene, index, progress, local, time, openingTitle);
     return;
   }
@@ -617,16 +618,17 @@ export async function renderDraft({
       ctx = canvas.getContext('2d');
     const pixelScore = plan.visualMode === 'pixel-score';
     const gpuCooling = plan.visualTreatment === 'gpu-cooling';
+    const modelTraining = plan.visualTreatment === 'model-training';
     const machineCutaway = plan.visualTreatment === 'machine-cutaway' && plan.diagram === 'gpu-parallel-lanes';
-    const drawPlate = !gpuCooling && (pixelScore || plan.format === 'pixel-explainer') ? createPixelPlate(plan, fillMark) : null;
-    const artwork = pixelScore || machineCutaway || gpuCooling ? null : visualAssets ?? (await loadArtDirection(plan, workDir));
+    const drawPlate = !gpuCooling && !modelTraining && (pixelScore || plan.format === 'pixel-explainer') ? createPixelPlate(plan, fillMark) : null;
+    const artwork = pixelScore || machineCutaway || gpuCooling || modelTraining ? null : visualAssets ?? (await loadArtDirection(plan, workDir));
     const pictureTiming = createPictureTiming(plan);
-    const baseStage = gpuCooling ? await createGpuCooling(plan) : machineCutaway ? await createGpuCutaway(plan) :
+    const baseStage = modelTraining ? await createModelTraining(plan) : gpuCooling ? await createGpuCooling(plan) : machineCutaway ? await createGpuCutaway(plan) :
       !pixelScore && (artwork || (plan.format === 'pixel-explainer' && plan.formatMapping))
         ? createCutawayStage(plan, artwork, drawPlate)
         : null;
     // Keep the selected artwork and camera; only their movement and accent follow the account clock.
-    const stage = baseStage && pictureTiming && !machineCutaway && !gpuCooling ? (out, scene, index, p, local, time, title) => {
+    const stage = baseStage && pictureTiming && !machineCutaway && !gpuCooling && !modelTraining ? (out, scene, index, p, local, time, title) => {
       const timing = pictureTiming(index, local);
       out.save();
       const drawsOwnPlate = !artwork && drawPlate && !['cpu-instruction', 'gpu-parallel-lanes'].includes(plan.diagram);

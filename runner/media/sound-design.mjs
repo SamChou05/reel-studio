@@ -1,3 +1,4 @@
+import { trainingFoley, mixTrainingFoley, renderTrainingScore } from './model-training-score.mjs';
 import { coolingFoley, mixCoolingFoley, renderCoolingScore } from './gpu-cooling-score.mjs';
 import { machineTreatment, cutawayFoley, mixCutawayFoley, renderCutawayScore } from './machine-score.mjs';
 import { createCueSheet } from './editor-cues.mjs';
@@ -71,6 +72,7 @@ export function designSound(plan) {
   }
   const gpu = plan.diagram === 'gpu-parallel-lanes',
     cpu = plan.diagram === 'cpu-instruction';
+  if (plan.visualTreatment === 'model-training') return { mode, score, cues: trainingFoley(plan, mode) };
   if (plan.visualTreatment === 'gpu-cooling') return { mode, score, cues: coolingFoley(plan, mode) };
   const sheet = createCueSheet(plan);
   if (machineTreatment(plan)) return {mode, score, cues:cutawayFoley(sheet.cues,mode,total)};
@@ -185,6 +187,10 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
   const pcm = new Float32Array(frames);
   const firstFrame = Math.round(start * sampleRate);
   for (const cue of cues) {
+    if (cue.training) {
+      mixTrainingFoley(pcm, cue, sampleRate, firstFrame);
+      continue;
+    }
     if (cue.cooling) {
       mixCoolingFoley(pcm, cue, sampleRate, firstFrame);
       continue;
@@ -233,6 +239,9 @@ export function mixOriginalCues(cues, sampleRate, start, frames) {
 
 /** Render the original score; the optional side signal carries stereo width around the mono center. */
 export function renderMusicBed(plan, sampleRate, start, frames, side) {
+  if (plan.visualTreatment === 'model-training') {
+    return selectSound(plan).score ? renderTrainingScore(plan, sampleRate, start, frames, side) : null;
+  }
   if (plan.visualTreatment === 'gpu-cooling') {
     return selectSound(plan).score ? renderCoolingScore(plan, sampleRate, start, frames, side) : null;
   }

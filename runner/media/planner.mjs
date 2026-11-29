@@ -4,6 +4,8 @@ import path from 'node:path';
 import { command, MediaError } from './process.mjs';
 import { selectSound } from './sound-design.mjs';
 import { coolingBrief, coolingCopy, ownerRequestedCooling } from './gpu-cooling-brief.mjs';
+import { isTrainingAccount, ownerRequestedTraining } from './model-training-topic.mjs';
+import { trainingBrief, trainingCopy } from './model-training-brief.mjs';
 
 const str = { type: 'string' };
 const number = { type: 'number' };
@@ -410,7 +412,24 @@ const technicalNotes = {
 
 const gpuSubject = /\bgpus?\b|graphics (?:processing units?|processors?|chips?|cards?)/i;
 
-function pixelBrief(account, input, sources, selectedTreatment, canContinueCooling) {
+function pixelBrief(account, input, sources, selectedTreatment, canContinueCooling, canContinueTraining) {
+  if (selectedTreatment === 'model-training' || canContinueTraining) {
+    const optional = !selectedTreatment;
+    return {
+      referenceStyle: true, supportsMachineCutaway: false,
+      schema: record({
+        title: str, caption: str, summary: str,
+        diagram: optional ? enumeration('model-training', 'standard', 'original') : enumeration('model-training'),
+        visualTreatment: optional ? enumeration('model-training', 'reference') : enumeration('model-training'),
+        scenes: array(pixelScene),
+      }),
+      direction: [
+        optional ? 'The previous cut used model-training. Keep it for timing and style edits. If the owner asks for a different story choose reference and supply original illustrative marks.' : '',
+        trainingBrief(input.reference.outputSchedule?.at(-1)?.end),
+        'The model-training simulation draws its own actors. Use empty marks, short readable headlines, brief plain-language narration and one-line details. Without an output schedule supply four scenes of roughly five seconds each covering the complete story.',
+      ].filter(Boolean).join('\n'),
+    };
+  }
   const pixelStyle = /pixel[\s‑–-]*(?:art|cutaway|diagram)|pixelated|8[\s-]*bit/i;
   const referenceStyle = pixelStyle.test(
     [
@@ -706,16 +725,20 @@ export async function planDraft({
   };
   const sources = directionSources(input, active, account.visualMode);
   const gpuContext = previousCut?.diagram === 'gpu-parallel-lanes' || gpuSubject.test(input.variantDirection || [input.creativeDirection, input.reference.description].join(' '));
-  const manualTreatment = gpuContext && ['gpu-cooling', 'machine-cutaway', 'diagram'].includes(requestedTreatment)
-    ? requestedTreatment : null;
+  const trainingContext = isTrainingAccount(account) || ['gradient-descent', 'model-training'].includes(previousCut?.diagram);
+  let manualTreatment = gpuContext && ['gpu-cooling', 'machine-cutaway', 'diagram'].includes(requestedTreatment) ? requestedTreatment : null;
+  if (requestedTreatment === 'model-training' && trainingContext) manualTreatment = requestedTreatment;
+  const trainingFromMessage = !requestedTreatment && ownerRequestedTraining(account, { previousCut, direction, revisionDirection, note });
   const coolingFromMessage = !requestedTreatment && ownerRequestedCooling(account, { previousCut, direction, revisionDirection, note });
-  const pinnedTreatment = manualTreatment || (coolingFromMessage ? 'gpu-cooling' : null);
+  const pinnedTreatment = manualTreatment || (trainingFromMessage ? 'model-training' : coolingFromMessage ? 'gpu-cooling' : null);
   const canContinueCooling = !pinnedTreatment && previousCut?.diagram === 'gpu-parallel-lanes' && previousCut.visualTreatment === 'gpu-cooling';
-  const diagramOptions = pixelBrief(accountBrief, input, sources, pinnedTreatment, canContinueCooling);
+  const canContinueTraining = !pinnedTreatment && previousCut?.visualTreatment === 'model-training';
+  const diagramOptions = pixelBrief(accountBrief, input, sources, pinnedTreatment, canContinueCooling, canContinueTraining);
   const sourceBoards = (reference.frames || []).slice(0, 3);
   const task = [
     ...(manualTreatment ? ['The owner selected this cut’s visual treatment in the editor: ' + manualTreatment + '. Build its storyboard and copy for that treatment.'] : []),
     ...(coolingFromMessage ? ['The owner’s message explicitly asks how GPU cooling works for this pixel-machine account. Build this episode with the physical gpu-cooling treatment and its matching shot list.'] : []),
+    ...(trainingFromMessage ? ['The owner asked this AI pixel account for a model-training episode. Use the star-catching arcade scenario and its matching shots.'] : []),
     ...(sourceBoards.length ? ['The original reference occupies the first ' + sourceBoards.length + ' image(s), sampled chronologically. Inspect its use of space, environment, palette, viewpoint, lettering, transitions and payoff. Ignore website/player controls overlaid on captured images. Carry across those relationships using original imagery of the new subject.'] : []),
     ...(previousBoard ? ['The LAST image is a 3-by-3 board from the actual previous output in playback order. Compare it directly with the source evidence. Use the owner’s feedback to decide which visual choices to change. This last board is not the original reference.'] : []),
     ...(previousCut
@@ -758,12 +781,13 @@ export async function planDraft({
     : shotSchema;
   const response = await ask(task, schema, [...sourceBoards, ...(previousBoard ? [previousBoard] : [])]);
   const cooling = pinnedTreatment === 'gpu-cooling' || (canContinueCooling && response.visualTreatment === 'gpu-cooling');
-  const result = cooling ? coolingCopy(response, schedule) : response;
+  const training = pinnedTreatment === 'model-training' || (canContinueTraining && response.visualTreatment === 'model-training');
+  const result = training ? trainingCopy(response, schedule) : cooling ? coolingCopy(response, schedule) : response;
   const controls = directedControls(result.creativeControls, sources);
   const visualRequest =
     controls.visualMode || (controlOptions.visualMode.includes(account.visualMode) ? account.visualMode : '');
   const pixel =
-    Boolean(pinnedTreatment) || cooling || visualRequest === 'pixel-score' ||
+    Boolean(pinnedTreatment) || cooling || training || visualRequest === 'pixel-score' ||
     Boolean(
       diagramOptions &&
         result.diagram !== 'standard' &&
@@ -773,7 +797,7 @@ export async function planDraft({
   // described as an original illustration by the model and still needs the physical stage.
   const machineCutaway = pinnedTreatment === 'machine-cutaway' || (!pinnedTreatment &&
     pixel && diagramOptions?.supportsMachineCutaway && result.visualTreatment === 'machine-cutaway' && visualRequest !== 'illustrated');
-  const diagram = pinnedTreatment || machineCutaway || cooling ? 'gpu-parallel-lanes'
+  const diagram = training ? 'model-training' : pinnedTreatment || machineCutaway || cooling ? 'gpu-parallel-lanes'
     : pixel && (!result.diagram || result.diagram === 'standard') ? 'original' : result.diagram;
   if (!Array.isArray(result.scenes) || result.scenes.length < (blueprint ? 1 : 2))
     throw new MediaError('plan_invalid', 'The model returned too few scenes. Retry the draft.');
@@ -869,7 +893,8 @@ export async function planDraft({
     format: pixel ? 'pixel-explainer' : 'animated-illustration',
     ...(pixel ? { diagram } : {}),
     ...controls,
-    ...(cooling ? { visualTreatment: 'gpu-cooling', visualMode: 'pixel-score', summary: text(result.summary, 420) }
+    ...(training ? { visualTreatment: 'model-training', visualMode: 'pixel-score', summary: text(result.summary, 420) }
+      : cooling ? { visualTreatment: 'gpu-cooling', visualMode: 'pixel-score', summary: text(result.summary, 420) }
       : machineCutaway ? { visualTreatment: 'machine-cutaway', visualMode: 'pixel-score' }
       : pinnedTreatment === 'diagram' ? { visualMode: 'pixel-score' } : {}),
     title: text(result.title, 100) || scenes[0].headline,

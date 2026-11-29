@@ -1,4 +1,5 @@
 import { coolingTimeline } from './gpu-cooling-timeline.mjs';
+import { trainingTimeline } from './model-training-timeline.mjs';
 
 // Picture and score share the same full-length transport, including when an export is trimmed.
 export const VIDEO_FPS = 24;
@@ -45,7 +46,7 @@ function actions(view, i, n, duration) {
 // Preserve the reference shot lengths. Across adjacent shots in the middle of a full GPU
 // explainer, follow the same packet rather than restarting a one-lane illustration on each cut.
 export function prepareGpuSequence(plan) {
-  if (plan?.visualTreatment === 'gpu-cooling') return plan;
+  if (['gpu-cooling', 'model-training'].includes(plan?.visualTreatment)) return plan;
   if (plan?.gpuSequence || plan?.diagram !== 'gpu-parallel-lanes' || (plan.visualMode !== 'pixel-score' && plan.visualTreatment !== 'machine-cutaway') ||
       plan.motionArc !== 'accelerating' || plan.scenes?.length < 5 || !plan.scenes?.every(s => s.presentation)) return plan;
   const edges = [0];
@@ -146,7 +147,7 @@ export function createCueSheet(plan) {
     plan.scenes.map((s) => [s.duration, s.presentation?.view || '']),
     ...(usesPacing(plan) && !chipChoreography(plan) ? ['paced-picture', proceduralPump(plan)] : []),
     ...(plan.gpuSequence ? ['continuous-gpu-track', plan.gpuSequence] : []),
-    ...(['machine-cutaway', 'gpu-cooling'].includes(plan.visualTreatment) ? [plan.visualTreatment] : [])
+    ...(['machine-cutaway', 'gpu-cooling', 'model-training'].includes(plan.visualTreatment) ? [plan.visualTreatment] : [])
   ]);
   const stored = plan.editorCues;
   if (
@@ -160,8 +161,8 @@ export function createCueSheet(plan) {
   )
     return stored;
   const clock = transport(duration, tempo, plan.motionArc === 'steady');
-  if (plan.visualTreatment === 'gpu-cooling') {
-    const timeline = coolingTimeline(plan);
+  if (plan.visualTreatment === 'gpu-cooling' || plan.visualTreatment === 'model-training') {
+    const timeline = plan.visualTreatment === 'model-training' ? trainingTimeline(plan) : coolingTimeline(plan);
     let start = 0;
     const scenes = plan.scenes.map((scene, index) => {
       const startFrame = Math.ceil(start * VIDEO_FPS - 1e-7);

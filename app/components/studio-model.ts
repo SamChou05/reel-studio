@@ -71,6 +71,7 @@ export type Source = {
 };
 export type Draft = {
   supportsGpuTreatment?: boolean;
+  supportsTrainingTreatment?: boolean;
   summary?: string;
   preferencesUsed?: { dimension: string; preference: string }[];
   soundMarks?: { at: number; label: string }[];

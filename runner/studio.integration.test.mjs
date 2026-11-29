@@ -851,3 +851,46 @@ test('GPU cooling is an opt-in cut from a finished GPU parent, scoped to its med
   assert.equal(originalAfter.title, original.title);
   assert.equal(originalAfter.mediaId, original.mediaId);
 });
+
+test('an owner can reuse an assigned Messages reference for a different workspace account without a new intake, delivery or reassignment', async (t) => {
+  const { db, post, studio, library, video } = await fixture(t);
+  await post('example', {});
+  const original = (await library()).drafts[0];
+  await db.prepare("UPDATE studio_records SET value=json_set(value,'$.source','imessage','$.chatId','old-chat','$.note','Use this for GPUs','$.analysis.summary','A drill opens in a workshop.') WHERE id=?").bind(original.refId).run();
+  const created = await post('accounts', { name: 'AI in Pixels', handle: 'ai_in_pixels', platform: 'instagram', about: 'Pixel arcade lessons on machine learning', tone: 'Playful and direct.', visualMode: 'pixel-score' });
+  const { id: accountId } = await created.json();
+  const payload = { accountId, requestId: '9e0ff180-8296-45c9-99a2-32740a5904d2', treatment: 'model-training', direction: 'Use short labels on the rover.' };
+  const route = 'references/' + original.refId + '/draft';
+  assert.equal((await post(route, { ...payload, accountId: original.accountId })).status, 400);
+  const [a, b] = await Promise.all([post(route, payload), post(route, payload)]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  const { id } = await a.json(); assert.equal((await b.json()).id, id);
+  const capabilities = { messaging: true, accountLearning: true };
+  const { job: learning } = await studio.post('/api/worker/claim', capabilities);
+  assert.equal(learning.type, 'learn'); assert.equal(learning.account.id, accountId);
+  assert.equal(learning.learning.feedback, payload.direction);
+  await studio.action(learning, 'finish', { suggestions: [] });
+  const { job } = await studio.post('/api/worker/claim', capabilities);
+  assert.equal(job.type, 'render'); assert.equal(job.draft.id, id);
+  assert.equal(job.draft.creativeBrief, payload.direction); assert.equal(job.account.id, accountId);
+  assert.equal(job.draft.requestedTreatment, 'model-training');
+  assert.equal(job.ref.id, original.refId); assert.equal(job.analysis.summary, 'A drill opens in a workshop.');
+  assert.equal(job.previousCut, undefined);
+  const { mediaId } = await studio.upload(job, video);
+  await studio.action(job, 'finish', { mediaId, sourceDuration: 5, duration: 5,
+    plan: { title: 'Can AI catch a star?', caption: 'The rover learns.', visualTreatment: 'model-training', diagram: 'model-training', summary: 'A new speed tests the learned weights.', scenes: [{ headline: 'Test the rover', duration: 5 }] } });
+  const snapshot = await library();
+  const rendered = snapshot.drafts.find((d) => d.id === id);
+  assert.equal(rendered.accountId, accountId); assert.equal(rendered.supportsTrainingTreatment, true);
+  assert.equal(rendered.refId, original.refId); assert.equal(rendered.parentId, undefined);
+  assert.equal(snapshot.references.length, 1); assert.equal(snapshot.references[0].accountId, original.accountId);
+  assert.equal(snapshot.drafts.find((d) => d.id === original.id).mediaId, original.mediaId);
+  assert.equal((await studio.post('/api/worker/claim', capabilities)).job, null);
+  const next = await post('drafts/' + id + '/cut', { treatment: 'model-training', requestId: '38a6c5f9-b099-47b5-9b4e-fb1009ca809a', revision: rendered.revision });
+  assert.equal(next.status, 200);
+  const { job: recut } = await studio.post('/api/worker/claim', capabilities);
+  assert.equal(recut.previousCut.visualTreatment, 'model-training'); assert.equal(recut.account.id, accountId);
+  await studio.action(recut, 'finish', { needsSource: true, error: 'Fixture failure.' });
+  assert.equal((await library()).references[0].status, 'assigned');
+  assert.equal((await studio.post('/api/worker/claim', capabilities)).job, null);
+});

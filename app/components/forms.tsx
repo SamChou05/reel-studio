@@ -1,8 +1,9 @@
 'use client';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Plus, ArrowRight } from 'lucide-react';
 import AccountMemory from './account-memory';
 import { CreateSocialAccount, SocialConnections } from './social-connections';
+import { isTrainingAccount } from '../../runner/media/model-training-topic.mjs';
 import {
   type Account,
   type Brief,
@@ -421,6 +422,63 @@ function ReferenceInspection({ value }: { value: Inspection }) {
   );
 }
 
+function ReferenceDraftForm({ item, accounts, busy, run, refresh, go }: Common & { item: Source; accounts: Account[] }) {
+  const [accountId, setAccountId] = useState('');
+  const [direction, setDirection] = useState('');
+  const [treatment, setTreatment] = useState('');
+  const requestId = useRef('');
+  const account = accounts.find((a) => a.id === accountId);
+  const createDraft = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      requestId.current ||= crypto.randomUUID();
+      const result = await api<{ id: string }>('/api/references/' + encodeURIComponent(item.id) + '/draft', 'POST', {
+        requestId: requestId.current, accountId, direction, treatment,
+      });
+      await refresh();
+      go('?draft=' + encodeURIComponent(result.id));
+    });
+  };
+  return (
+    <details className="inset">
+      <summary>Create another draft</summary>
+      <label className="field">
+        Account for this draft
+        <select value={accountId} disabled={busy} onChange={(event) => {
+          setAccountId(event.target.value); setTreatment(''); requestId.current = '';
+        }}>
+          <option value="">Select account</option>
+          {accounts.map((a) => <option key={a.id} value={a.id}>{accountName(a)}</option>)}
+          <option value="new">Create account profile…</option>
+        </select>
+      </label>
+      {accountId === 'new' && <BriefForm busy={busy} action="Create profile" submit={(brief) => void run(async () => {
+        const created = await api<{ id: string }>('/api/accounts', 'POST', brief);
+        await refresh();
+        setAccountId(created.id);
+      })} />}
+      {account && (
+        <form className="form" onSubmit={createDraft}>
+          {isTrainingAccount(account) && <label className="field">
+            Visual treatment
+            <select value={treatment} disabled={busy} onChange={(event) => {setTreatment(event.target.value); requestId.current = '';}}>
+              <option value="">Let the agent choose</option>
+              <option value="model-training">Model training</option>
+            </select>
+          </label>}
+          <label className="field">
+            What should this draft show?
+            <textarea rows={3} required={!treatment} maxLength={1200} value={direction} onChange={(event) => {
+              setDirection(event.target.value); requestId.current = '';
+            }} />
+          </label>
+          <div><button className="btn" disabled={busy || (!treatment && !direction.trim())}>Create draft</button></div>
+        </form>
+      )}
+    </details>
+  );
+}
+
 export function ReferenceDetail({
   item,
   studio,
@@ -686,6 +744,7 @@ export function ReferenceDetail({
           )}
         </div>
       )}
+      {item.status === 'assigned' && <ReferenceDraftForm key={item.id} item={item} accounts={studio.accounts} busy={busy} run={run} refresh={refresh} go={go} />}
       {related.length > 0 && (
         <div className="inset">
           <h3>Drafts</h3>

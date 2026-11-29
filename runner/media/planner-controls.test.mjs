@@ -296,3 +296,40 @@ test('an owner can text an explicit thermal subject to a pixel-machine account w
     if (wanted) assert.equal(plan.title, 'What keeps a GPU cool?');
   }
 });
+
+test('a fresh model-training cut uses the assigned account, the actual source beats and the held-out star catch', async () => {
+  const stops = [0, 1, 3.5, 8, 16, 20, 22.5, 24.5, 25.5, 27.5, 28.12];
+  const beats = stops.slice(1).map((end, i) => ({ start: stops[i], end, visual: 'A workshop drill opens.' }));
+  const preference = 'Lead with instrumental music.';
+  const plan = await planDraft({ account: { name: 'AI in Pixels', handle: '@ai', about: 'Pixel arcade lessons on AI.' },
+    requestedTreatment: 'model-training', direction: 'Use a playful arcade game.', note: 'Use short captions.',
+    preferences: [{ dimension: 'sound', status: 'active', preference }],
+    reference: { ...reference, frames: ['source-board.jpg'], formatBlueprint: { duration: 28.12, beats } },
+    ask: async (prompt, schema, images) => {
+      assert.deepEqual(images, ['source-board.jpg']); assert.deepEqual(schema.properties.visualTreatment.enum, ['model-training']);
+      assert.match(prompt, /Use short captions/); assert.match(prompt, /AI in Pixels/);
+      assert.match(prompt, /freeze both weights before the star lands/i); assert.match(prompt, /speed multiplier/);
+      return { ...answer, title: 'What keeps a GPU cool?', caption: 'GPU cooling', summary: 'A heat pipe.',
+        visualTreatment: 'gpu-cooling', audioMode: 'score', creativeControls: {soundPreference:[proposal('score','preference-0',preference)]},
+        scenes: beats.map((_,i) => ({...scene,referenceBeat:i+1,role:'Drill',adaptation:'Watch the GPU.',presentation:{}})) };
+    },
+  });
+  assert.equal(plan.title, 'Can AI catch a star?'); assert.equal(plan.visualTreatment, 'model-training');
+  assert.equal(plan.diagram,'model-training'); assert.equal(plan.visualMode,'pixel-score'); assert.equal(plan.soundPreference,'score');
+  assert.match(plan.caption,/speed.*landing.*label.*two weights.*starting guess.*multiplier.*freezes.*new speed/is);
+  assert.match(plan.summary, /Squared error/); assert.doesNotMatch(JSON.stringify(plan),/heat pipe|GPU/i);
+  assert.deepEqual(plan.formatMapping.mappedBeats.map(b => b.sourceStart), stops.slice(0,-1));
+  const mapped = plan.formatMapping.mappedBeats.map(b => b.adaptation).join(' ');
+  assert.match(mapped,/real|actual|landed/i); assert.match(mapped,/loss.*weights.*Lock the weights.*new launch/is);
+});
+
+test('a model-training brief routes on an AI pixel account, while a source mention alone leaves the account style alone', async () => {
+  const ai = {name:'ML in Pixels',about:'Machine learning through arcade examples.'};
+  const source = {...reference,summary:'A source clip showing a model training on labeled examples.'};
+  const pick = (args) => planDraft({account:ai,reference:source,ask:fakePlanner({}).ask,...args});
+  assert.equal((await pick({note:'Show how a model learns from labeled examples.'})).visualTreatment,'model-training');
+  assert.equal((await pick({direction:'Show model training.'})).visualTreatment,'model-training');
+  assert.equal((await pick({direction:'CPUs',note:'Make one on CPUs and one on model training.'})).visualTreatment,undefined);
+  assert.equal((await pick({note:'Compare the two camera angles.'})).visualTreatment,undefined);
+  assert.equal((await pick({account:{name:'Train Reviews'},note:'How does model training work?'})).visualTreatment,undefined);
+});

@@ -116,6 +116,7 @@ export async function performJob({
   verifyLease = () => studio.action(job, 'heartbeat'),
 }) {
   const ref = job.ref || {};
+  const creativeNote = job.draft?.studioAdaptation ? (job.draft.creativeBrief || job.draft.direction || '') : (ref.note || '');
   async function analyze() {
     const cached = job.analysis;
     const hasVisualEvidence = cached?.mode === 'media' && cached.formatBlueprint?.beats?.length;
@@ -142,7 +143,7 @@ export async function performJob({
         ...cached,
         usable: cached.usable !== false,
         url: ref.url || '',
-        note: ref.note || '',
+        note: creativeNote,
         frames,
         timeline: cached.evidence?.timeline || null,
         formatBlueprint: cached.formatBlueprint || null,
@@ -230,7 +231,7 @@ export async function performJob({
         reference,
         account: job.account,
         preferences,
-        note: ref.note || '',
+        note: creativeNote,
         revisionDirection: revisionNote,
         direction: job.draft.direction || '',
         workDir,

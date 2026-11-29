@@ -382,7 +382,7 @@ export function DraftEditor({
                   }}
                 />
               </label>
-              {draft.supportsGpuTreatment && (
+              {(draft.supportsGpuTreatment || draft.supportsTrainingTreatment) && (
                 <label className="field">
                   Visual treatment
                   <select value={treatment} disabled={busy} onChange={(e) => {
@@ -390,9 +390,12 @@ export function DraftEditor({
                     cutRequest.current = '';
                   }}>
                     <option value="">Let the agent choose</option>
-                    <option value="machine-cutaway">Physical machine cutaway</option>
-                    <option value="gpu-cooling">GPU cooling cutaway</option>
-                    <option value="diagram">Diagram</option>
+                    {draft.supportsTrainingTreatment && <option value="model-training">Model training</option>}
+                    {draft.supportsGpuTreatment && <>
+                      <option value="machine-cutaway">Physical machine cutaway</option>
+                      <option value="gpu-cooling">GPU cooling cutaway</option>
+                      <option value="diagram">Diagram</option>
+                    </>}
                   </select>
                 </label>
               )}
